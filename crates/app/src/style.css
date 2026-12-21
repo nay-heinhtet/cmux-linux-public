@@ -1,0 +1,95 @@
+/* cmux-linux chrome. Colors follow the libadwaita light/dark palette. */
+
+.cmux-pane {
+  border: 1px solid alpha(currentColor, 0.08);
+}
+/* Outlines cover only the pane body and one tab heading, never the whole tab
+   bar (its plus and split buttons stay clear).
+   Orange-red = this pane has focus: its body plus the tab in view.
+   Blue = a tab here needs your input: the body plus that tab. Blue wins. */
+.cmux-pane-body { border: 2px solid transparent; }
+.cmux-pane.focused .cmux-pane-body { border-color: #ff4500; }
+.cmux-pane.focused .cmux-tab.active { border-color: #ff4500; }
+.cmux-pane.ring .cmux-pane-body { border-color: #3b82f6; }
+.cmux-tab.attention,
+.cmux-pane.focused .cmux-tab.active.attention { border-color: #3b82f6; }
+
+.cmux-tabbar {
+  background: alpha(currentColor, 0.04);
+  min-height: 28px;
+  padding: 0 2px;
+}
+.cmux-tab {
+  padding: 2px 4px 2px 10px;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  margin: 2px 0;
+}
+.cmux-tab:hover { background: alpha(currentColor, 0.06); }
+.cmux-tab.active { background: alpha(currentColor, 0.12); }
+.cmux-tab.attention { background: alpha(#3b82f6, 0.35); }
+.cmux-tab-close { min-width: 18px; min-height: 18px; padding: 0; }
+.cmux-tabbar-button { min-width: 24px; min-height: 24px; padding: 0 4px; }
+
+.cmux-ws-name { font-weight: 600; }
+.cmux-ws-alert { color: #3b82f6; }
+.cmux-badge {
+  background: #3b82f6;
+  color: white;
+  border-radius: 9px;
+  padding: 0 6px;
+  font-size: smaller;
+  font-weight: bold;
+}
+.cmux-agent-state { font-size: smaller; border-radius: 4px; padding: 0 4px; background: alpha(currentColor, 0.1); }
+.cmux-agent-state.agent-needs-input, .cmux-agent-state.agent-waiting { background: #3b82f6; color: white; }
+.cmux-agent-state.agent-running, .cmux-agent-state.agent-working { background: alpha(#22c55e, 0.3); }
+
+.cmux-hint {
+  background: #facc15;
+  color: black;
+  font-family: monospace;
+  font-weight: bold;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.cmux-bell-badge { font-size: 8pt; padding: 0 4px; min-width: 8px; margin: -4px -6px 0 0; }
+.cmux-unread-dot { color: #3b82f6; }
+
+.cmux-browser-bar { padding: 2px 4px; background: alpha(currentColor, 0.04); }
+.cmux-browser-bar entry { min-height: 26px; }
+.cmux-browser-area { background: #ffffff; }
+.cmux-pane.flash { box-shadow: inset 0 0 0 3px #facc15; }
+.cmux-palette-kind { font-size: smaller; border-radius: 4px; padding: 0 6px; background: alpha(currentColor, 0.08); }
+.cmux-palette-keys { font-family: monospace; font-size: smaller; }
+.cmux-find-bar { padding: 4px 8px; background: alpha(currentColor, 0.04); }
+.cmux-find-bar entry.error { color: @error_color; }
+
+/* Canvas layout */
+.canvas { background-image: radial-gradient(circle, alpha(currentColor, 0.12) 1px, transparent 1px); background-size: 24px 24px; }
+.canvas-pane { background: @window_bg_color; border: 1px solid alpha(currentColor, 0.18); border-radius: 8px; box-shadow: 0 4px 14px alpha(black, 0.35); }
+.canvas-handle { padding: 3px 8px; font-size: 0.85em; opacity: 0.75; border-bottom: 1px solid alpha(currentColor, 0.12); }
+.canvas-resize { font-size: 0.7em; opacity: 0.5; padding: 0 3px; }
+
+/* Workspace extras: marked rows, status lanes, descriptions, groups. */
+.cmux-ws-marked { background: alpha(@accent_bg_color, 0.18); box-shadow: inset 2px 0 @accent_bg_color; }
+.cmux-ws-status { border-radius: 6px; padding: 0 5px; background: alpha(currentColor, 0.1); }
+.cmux-ws-status.status-working { color: #1c71d8; }
+.cmux-ws-status.status-needs-attention { color: #e66100; }
+.cmux-ws-status.status-review { color: #9141ac; }
+.cmux-ws-status.status-done { color: #26a269; }
+.cmux-ws-description { opacity: 0.8; }
+/* A folder is one outlined box: header on top, member rows inside, and the
+   last row closes it. */
+.cmux-group-header { min-height: 0; margin: 8px 6px 0 6px; border: 1.5px solid alpha(currentColor, 0.35); border-radius: 10px; background: alpha(currentColor, 0.06); }
+.cmux-group-header.cmux-group-open { border-bottom-width: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.cmux-group-header.cmux-group-drop { border-color: @accent_bg_color; background: alpha(@accent_bg_color, 0.2); }
+.cmux-in-group { margin: 0 6px; border-left: 1.5px solid alpha(currentColor, 0.35); border-right: 1.5px solid alpha(currentColor, 0.35); background: alpha(currentColor, 0.03); }
+.cmux-in-group.cmux-group-last { border-bottom: 1.5px solid alpha(currentColor, 0.35); border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; margin-bottom: 4px; }
+
+/* Pane drag and drop: the layer draws the half a dropped pane will take in
+   this color, filled at 25% (Mac accent overlay). */
+.cmux-drop-zone {
+  color: @accent_bg_color;
+}

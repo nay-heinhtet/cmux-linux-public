@@ -1,0 +1,16 @@
+{
+  // Fixture for the feature 15 check: a project-local cmux.json.
+  "commands": [
+    { "name": "Say Hello", "description": "Echo a greeting in this terminal", "keywords": ["greet"], "command": "echo hello from cmux.json" },
+    { "name": "Demo Stack", "description": "Server, worker and a browser",
+      "workspace": { "name": "Demo Stack", "cwd": ".", "env": { "DEMO": "1" },
+        "layout": { "direction": "horizontal", "split": 0.55, "children": [
+          { "direction": "vertical", "children": [
+            { "pane": { "surfaces": [ { "type": "terminal", "name": "Server", "command": "echo server on $DEMO; pwd", "focus": true } ] } },
+            { "pane": { "surfaces": [ { "type": "terminal", "name": "Worker", "command": "echo worker" } ] } } ] },
+          { "pane": { "surfaces": [ { "type": "browser", "name": "Site", "url": "http://localhost:8765" } ] } } ] } } }
+  ],
+  "actions": {
+    "list-files": { "type": "command", "title": "List Project Files", "command": "ls -la", "target": "currentTerminal" }
+  }
+}

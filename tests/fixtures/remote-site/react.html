@@ -1,0 +1,11 @@
+<!doctype html><title>React grab test</title>
+<h1>React grab test</h1>
+<p contenteditable="false">Design mode makes this text editable.</p>
+<button id="save" class="primary big">Save changes</button>
+<script>
+// What React DOM attaches to host nodes: a fiber whose `return` chain
+// reaches the component that rendered it.
+function SaveButton() {}
+const host = {type: 'button', return: {type: SaveButton, _debugSource: {fileName: 'src/SaveButton.jsx', lineNumber: 12}, return: null}};
+document.getElementById('save')['__reactFiber$test'] = host;
+</script>

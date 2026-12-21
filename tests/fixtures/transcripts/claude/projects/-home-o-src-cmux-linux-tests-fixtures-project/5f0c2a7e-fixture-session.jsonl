@@ -1,0 +1,3 @@
+{"type":"user","cwd":"/home/o/src/cmux-linux/tests/fixtures/project","sessionId":"5f0c2a7e-fixture-session","message":{"role":"user","content":"Why does the quokka-ledger report double count refunds?"}}
+{"type":"assistant","sessionId":"5f0c2a7e-fixture-session","message":{"role":"assistant","content":[{"type":"text","text":"The quokka-ledger job sums refunds twice because the join is not deduplicated. I changed it to use DISTINCT."}]}}
+{"type":"user","cwd":"/tmp","sessionId":"x","message":{"content":"the needle-wordfind-42 also appears in an old Claude chat"}}

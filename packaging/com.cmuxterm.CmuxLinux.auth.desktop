@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=cmux sign-in
+Comment=Finishes cmux account sign-in from the browser
+Exec=cmux auth callback %u
+Icon=com.cmuxterm.CmuxLinux
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/cmux;

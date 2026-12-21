@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/app", "crates/cli"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+
+# Server pinned to cmux commit dd0ff4a4222eb9d2be1c577b6cd6221cf2e489b9 (~/src/cmux).
+[workspace.dependencies]
+cmux-sdk = { path = "../cmux/cmux-tui/bindings/rust" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"

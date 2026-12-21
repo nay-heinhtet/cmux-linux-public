@@ -1,0 +1,3 @@
+[env]
+# CEF binary distribution (downloaded by cef-dll-sys on first build).
+CEF_PATH = { value = "../cef-cache", relative = true }

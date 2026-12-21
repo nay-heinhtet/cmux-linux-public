@@ -1,0 +1,4 @@
+Terminal color themes from Ghostty's theme bundle
+(https://deps.files.ghostty.org/ghostty-themes-release-20260713-155359-c3968b3.tgz,
+as pinned in ghostty/build.zig.zon), generated from iTerm2-Color-Schemes
+(https://github.com/mbadolato/iTerm2-Color-Schemes), MIT License.

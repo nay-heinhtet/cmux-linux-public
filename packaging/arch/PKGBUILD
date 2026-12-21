@@ -1,0 +1,51 @@
+# cmux-linux: native Linux frontend for cmux (GTK 4 + libadwaita, VTE, CEF).
+# Built from this source tree; run `makepkg -si` in packaging/arch.
+pkgname=cmux-linux
+pkgver=0.65.2
+pkgrel=6
+pkgdesc="cmux for Linux: vertical-tab workspaces of terminals, a browser and coding agents"
+arch=('x86_64')
+url="https://github.com/manaflow-ai/cmux"
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'libadwaita' 'vte4' 'nss' 'alsa-lib' 'at-spi2-core' 'libxss' 'libsecret' 'git')
+optdepends=('ripgrep: faster Find in Folder' 'github-cli: pull request status in the sidebar'
+            'pipewire: custom notification sounds' 'libcanberra: desktop notification sound'
+            'openssh: ssh workspaces')
+makedepends=('cargo')
+options=('!strip' '!debug')
+
+# The tree this PKGBUILD lives in, and the cmux checkout whose cmux-tui
+# server (pinned commit, see Cargo.toml) is bundled.
+_tree="$(realpath "$startdir/../..")"
+_cmux="${CMUX_SRC:-$HOME/src/cmux}"
+
+build() {
+  cd "$_tree"
+  cargo build --release --offline
+}
+
+check() {
+  cd "$_tree"
+  cargo test --release --offline
+}
+
+package() {
+  local lib="$pkgdir/usr/lib/cmux-linux" rel="$_tree/target/release"
+  install -d "$lib" "$pkgdir/usr/bin"
+  install -m755 "$rel/cmux-linux" "$rel/cmux" "$lib/"
+  install -m755 "$_cmux/cmux-tui/target/release/cmux-tui" "$lib/"
+  # CEF runtime next to the binary (libcef finds its resources there).
+  for f in libcef.so libEGL.so libGLESv2.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json \
+           icudtl.dat v8_context_snapshot.bin resources.pak chrome_100_percent.pak chrome_200_percent.pak chrome-sandbox; do
+    [ -e "$rel/$f" ] && cp -a "$rel/$f" "$lib/"
+  done
+  cp -a "$rel/locales" "$lib/"
+  install -m755 "$_tree/packaging/cmux-linux.sh" "$pkgdir/usr/bin/cmux-linux"
+  install -m755 "$_tree/packaging/cmux.sh" "$pkgdir/usr/bin/cmux"
+  install -Dm644 "$_tree/packaging/com.cmuxterm.CmuxLinux.desktop" "$pkgdir/usr/share/applications/com.cmuxterm.CmuxLinux.desktop"
+  install -Dm644 "$_tree/packaging/com.cmuxterm.CmuxLinux.auth.desktop" "$pkgdir/usr/share/applications/com.cmuxterm.CmuxLinux.auth.desktop"
+  for s in 16 32 64 128 256 512; do
+    install -Dm644 "$_tree/packaging/icons/${s}x${s}/com.cmuxterm.CmuxLinux.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/com.cmuxterm.CmuxLinux.png"
+  done
+  install -Dm644 "$_tree/crates/app/resources/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

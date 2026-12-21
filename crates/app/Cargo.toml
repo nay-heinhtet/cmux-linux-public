@@ -1,0 +1,25 @@
+[package]
+name = "cmux-linux"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cmux-linux"
+path = "src/main.rs"
+
+[dependencies]
+cmux-linux-core = { path = "../core" }
+cmux-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+vte4 = { version = "0.10", features = ["v0_80"] }
+async-channel = "2"
+libc = "0.2"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+cef = "158.0.0"
+uuid = { version = "1", features = ["v4"] }
+include_dir = "0.7"
