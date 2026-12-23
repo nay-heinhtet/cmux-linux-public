@@ -26,7 +26,7 @@ cmux-linux is a native Linux port of the cmux Mac app (Mac sources at cmux commi
 | 6 | Notification panel | differs | Dismiss hides one row locally; the server can only clear per terminal or all. |
 | 7 | Desktop notifications | works | Delivery was proven through the D-Bus log; the popup wasn't clicked, because the screen was locked during the run. |
 | 8 | Hook install | works | — |
-| 9 | Chromium browser pane | differs | Software rendering, pop-ups open in the same tab, and DevTools opens as a split. |
+| 9 | Chromium browser pane | differs | Software rendering, pop-ups open in the same tab, and DevTools opens as a split. Pages run in Chromium's sandbox; without one, the browser stays off. |
 | 10 | Scriptable browser | differs | A session started outside the app needs a restart by the app before agents can drive its browser. |
 | 11 | Session restore | differs | Restored history is plain text, and programs aren't revived after a reboot (as specified). |
 | 12 | CLI and socket API | differs | Mac-only command families (cloud, VM, mobile, simulator) aren't translated; `--window` is ignored. |

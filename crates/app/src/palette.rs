@@ -391,7 +391,7 @@ impl App {
         let root = self.server.call("create-terminal", t)?;
         let root_pane = root.get("pane").and_then(Value::as_u64).ok_or("no pane")?;
         let root_surface = root.get("surface").and_then(Value::as_u64).ok_or("no surface")?;
-        win.claims.borrow_mut().push(key.clone());
+        self.claim(win, &key);
         let mut focus = None;
         let node = def.layout.clone().unwrap_or(LayoutNode::Pane { pane: Default::default() });
         self.build_node(&node, root_pane, Some(root_surface), def, ws_cwd.as_deref(), &resolve, &mut focus)?;

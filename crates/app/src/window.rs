@@ -1,5 +1,6 @@
 //! One app window: workspace sidebar on the left, the selected workspace's
 //! panes on the right. Each window is one durable `frontend_projection`.
+//! Synced windows show the same workspaces; blank ones hold their own.
 
 use crate::app::App;
 use crate::layout::{self, BuildCtx, WorkspaceView};
@@ -14,6 +15,8 @@ use std::rc::Rc;
 
 pub struct Win {
     pub id: String,
+    /// Shows only its own workspaces instead of the synced set.
+    pub blank: bool,
     pub window: adw::ApplicationWindow,
     pub split: adw::OverlaySplitView,
     /// Right sidebar (files, find, sessions, feed, dock); filled on first show.
@@ -21,7 +24,7 @@ pub struct Win {
     pub list: gtk::ListBox,
     pub content: gtk::Stack,
     pub title: adw::WindowTitle,
-    /// Keys this window claims in its projection.
+    /// Keys a blank window claims in its projection.
     pub claims: RefCell<Vec<String>>,
     /// Keys assigned to this window from the last snapshot, in server order.
     pub visible: RefCell<Vec<String>>,
@@ -38,7 +41,13 @@ pub struct Win {
     pub find: crate::find::FindBar,
     pub overlay: gtk::Overlay,
     pub hint_layer: gtk::Fixed,
-    pub saved_layouts: RefCell<std::collections::BTreeMap<String, cmux_linux_core::restore::SavedLayout>>,
+    /// Workspace key -> this window's zoomed pane (`None`: unzoomed),
+    /// overriding the server's while several windows are open.
+    pub zoom: RefCell<HashMap<String, Option<u64>>>,
+    /// Browser tab id -> this window's stand-in for a page live elsewhere.
+    pub placeholders: RefCell<HashMap<String, gtk::Widget>>,
+    /// Blank windows own theirs; synced windows share `App::synced_layouts`.
+    pub saved_layouts: std::rc::Rc<RefCell<std::collections::BTreeMap<String, cmux_linux_core::restore::SavedLayout>>>,
 }
 
 impl Win {
@@ -80,6 +89,7 @@ impl Win {
         header.pack_start(&toggle);
         let menu = gio::Menu::new();
         menu.append(Some(&crate::i18n::tr("New Window")), Some("app.new-window"));
+        menu.append(Some(&crate::i18n::tr("New Blank Window")), Some("app.new-blank-window"));
         menu.append(Some(&crate::i18n::tr("New Workspace")), Some("win.new-workspace"));
         menu.append(Some(&crate::i18n::tr("Close Workspace")), Some("win.close-workspace"));
         menu.append(Some(&crate::i18n::tr("Rename Workspace…")), Some("win.rename-workspace"));
@@ -147,6 +157,7 @@ impl Win {
 
         let win = Rc::new(Self {
             id: state.id.clone(),
+            blank: state.blank,
             window,
             split,
             right,
@@ -165,7 +176,9 @@ impl Win {
             bell: gtk::MenuButton::new(),
             bell_badge: gtk::Label::new(None),
             toasts,
-            saved_layouts: RefCell::new(Default::default()),
+            zoom: Default::default(),
+            placeholders: Default::default(),
+            saved_layouts: if state.blank { Default::default() } else { app.synced_layouts.clone() },
             find,
             overlay,
             hint_layer,
@@ -188,6 +201,21 @@ impl Win {
                 let key = row.widget_name().to_string();
                 if !key.is_empty() {
                     app.select_workspace(&id, &key);
+                }
+            });
+        }
+        {
+            // The window you turn to takes the browser pages it shows and
+            // the size of its terminals.
+            let app = Rc::downgrade(app);
+            let id = win.id.clone();
+            win.window.connect_is_active_notify(move |w| {
+                if w.is_active()
+                    && let Some(app) = app.upgrade()
+                    && app.windows.borrow().len() > 1
+                {
+                    app.schedule_refresh();
+                    app.fit_terminals(&id);
                 }
             });
         }
@@ -304,7 +332,14 @@ impl Win {
             sidebar_width: self.split.max_sidebar_width(),
             sidebar_visible: self.split.shows_sidebar(),
             selected: self.selected.borrow().clone(),
+            blank: self.blank,
         }
+    }
+
+    /// The pane this window shows zoomed in workspace `key`.
+    pub fn zoom_of(&self, key: &str, screen: &cmux_linux_core::model::Screen) -> Option<u64> {
+        let panes: Vec<u64> = screen.panes.iter().map(|p| p.id).collect();
+        cmux_linux_core::windows::zoom(self.zoom.borrow().get(key).copied(), screen.zoomed_pane, &panes)
     }
 
     /// Re-renders the window from a fresh server snapshot.
@@ -347,7 +382,11 @@ impl Win {
                     v
                 })
                 .clone();
-            let screen = ws.main_screen();
+            let zoomed = ws.main_screen().cloned().map(|mut s| {
+                s.zoomed_pane = self.zoom_of(key, &s);
+                s
+            });
+            let screen = zoomed.as_ref();
             let focused = self.focused_pane.borrow().get(key).copied().filter(|p| screen.is_some_and(|s| s.pane(*p).is_some()));
             let focused = focused.or_else(|| screen.and_then(|s| s.active_pane));
             if let Some(f) = focused {

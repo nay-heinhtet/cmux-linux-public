@@ -265,13 +265,14 @@ impl App {
                 for w in self.windows.borrow().iter() {
                     w.claims.borrow_mut().retain(|k| !keys.contains(k));
                 }
-                let st = cmux_linux_core::state::WindowState { id: crate::app::new_id(), ..Default::default() };
+                let st = cmux_linux_core::state::WindowState { id: crate::app::new_id(), blank: true, ..Default::default() };
                 let nw = self.open_window(&st);
                 nw.claims.borrow_mut().extend(keys.iter().cloned());
+                self.move_layouts(&keys, &nw.saved_layouts);
                 *nw.selected.borrow_mut() = keys.first().cloned();
                 nw.window.present();
                 self.refresh_now();
-                self.save_windows();
+                self.save_moved();
             }
             s if s.starts_with("m-window-") => {
                 let id = s.trim_start_matches("m-window-");
@@ -280,11 +281,24 @@ impl App {
                     w.claims.borrow_mut().retain(|k| !keys.contains(k));
                 }
                 if let Some(t) = wins.iter().find(|w| w.id == id) {
-                    t.claims.borrow_mut().extend(keys.iter().cloned());
+                    for k in &keys {
+                        self.claim(t, k);
+                    }
+                    self.move_layouts(&keys, &t.saved_layouts);
                     *t.selected.borrow_mut() = keys.first().cloned();
                 }
+                if id == "synced" {
+                    self.move_layouts(&keys, &self.synced_layouts);
+                }
                 self.refresh_now();
-                self.save_windows();
+                self.save_moved();
+                // No synced window open: open one, so the move is visible.
+                if id == "synced"
+                    && let Some(key) = keys.first()
+                    && let Some(w) = self.window_for(key)
+                {
+                    w.window.present();
+                }
             }
             s if s.starts_with("m-merge-") => {
                 let dest: u64 = s.trim_start_matches("m-merge-").parse().unwrap_or(0);
@@ -478,11 +492,14 @@ pub fn row_menu_sections(app: &App, win: &Win, key: &str) -> Vec<gio::Menu> {
     let s4 = gio::Menu::new();
     let wins = gio::Menu::new();
     for (i, w) in app.windows.borrow().iter().enumerate() {
-        if w.id != win.id {
+        if w.blank && w.id != win.id {
             wins.append(Some(&format!("{} {}", tr("Window"), i + 1)), Some(&format!("row.m-window-{}", w.id)));
         }
     }
-    wins.append(Some(&tr("New Window")), Some("row.m-new-window"));
+    if win.blank {
+        wins.append(Some(&tr("Synced Windows")), Some("row.m-window-synced"));
+    }
+    wins.append(Some(&tr("New Blank Window")), Some("row.m-new-window"));
     s4.append_submenu(Some(&tr("Move Workspace to Window")), &wins);
     let merge = gio::Menu::new();
     for w in app.tree.borrow().workspaces.iter().filter(|w| w.key != key && win.visible.borrow().contains(&w.key)) {
@@ -498,7 +515,7 @@ pub fn row_menu_sections(app: &App, win: &Win, key: &str) -> Vec<gio::Menu> {
 pub fn row_menu_actions(app: &App, win: &Win, key: &str) -> Vec<String> {
     let mut v: Vec<String> = [
         "m-describe", "m-describe-clear", "m-done", "m-status-clear", "m-checklist", "m-pin", "m-color-custom", "m-color-clear", "m-group",
-        "m-ungroup", "m-read", "m-unread", "m-clear-latest", "m-new-window", "m-files",
+        "m-ungroup", "m-read", "m-unread", "m-clear-latest", "m-new-window", "m-window-synced", "m-files",
     ]
     .iter()
     .map(|s| s.to_string())

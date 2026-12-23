@@ -92,6 +92,22 @@ pub struct Tab {
     /// 32-char terminal UUID, used by `close-terminal`.
     pub terminal_id: Option<String>,
     pub browser_status: Option<String>,
+    /// The grid the server gives this terminal, shared by every view of it.
+    pub size: Option<GridSize>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GridSize {
+    pub cols: i64,
+    pub rows: i64,
+}
+
+impl Tab {
+    /// Whether a view of this many cells shows the terminal's grid exactly.
+    pub fn fits(&self, cols: i64, rows: i64) -> bool {
+        self.size.is_none_or(|s| s.cols == cols && s.rows == rows)
+    }
 }
 
 impl Tree {
@@ -252,6 +268,16 @@ mod tests {
         assert_eq!(s.pane_order(), vec![3, 6]);
         assert_eq!(s.layout_signature(), "(R L3 L6)");
         assert_eq!(t.workspaces[0].terminal_ids(), vec!["term_a"]);
+    }
+
+    #[test]
+    fn a_grid_of_another_size_does_not_fit() {
+        let tab: Tab = serde_json::from_value(json!({"surface":1,"size":{"cols":80,"rows":24}})).unwrap();
+        assert!(tab.fits(80, 24));
+        assert!(!tab.fits(120, 24));
+        assert!(!tab.fits(80, 40));
+        // A server that reports no size gives nothing to correct.
+        assert!(Tab::default().fits(80, 24));
     }
 
     #[test]

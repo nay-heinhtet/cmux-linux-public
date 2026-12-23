@@ -6,7 +6,7 @@
 //! written to a temp folder, synced to disk, then renamed into place, so a
 //! snapshot either exists whole or not at all.
 
-use crate::windows::WindowProjection;
+use crate::windows::{SYNCED, WindowProjection};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -140,10 +140,11 @@ pub fn latest(root: &Path) -> Option<(PathBuf, Snapshot)> {
     })
 }
 
-/// Layouts to fall back on for window `win_id`: its own, or, when the
-/// backup holds a single window (ids changed), that one.
-pub fn layouts_for<'a>(snap: &'a Snapshot, win_id: &str) -> Option<&'a WindowProjection> {
-    snap.get(win_id).or_else(|| (snap.len() == 1).then(|| snap.values().next()).flatten())
+/// Layouts to fall back on for `subject`: its own, or, for the synced set,
+/// the only entry of a single-entry backup (made before windows synced). A
+/// blank window takes only its own, so it never claims synced workspaces.
+pub fn layouts_for<'a>(snap: &'a Snapshot, subject: &str) -> Option<&'a WindowProjection> {
+    snap.get(subject).or_else(|| (subject == SYNCED && snap.len() == 1).then(|| snap.values().next()).flatten())
 }
 
 /// Copies backed-up scrollback files into `dest` where they are missing.
@@ -204,7 +205,8 @@ mod tests {
         write(&root, "20261203-020000", &Snapshot::new(), &sb).unwrap();
         let (dir, snap) = latest(&root).unwrap();
         assert!(dir.ends_with("20261203-010000"));
-        assert!(layouts_for(&snap, "other-id").is_some());
+        assert!(layouts_for(&snap, SYNCED).is_some());
+        assert!(layouts_for(&snap, "other-id").is_none());
         let out = base.join("out");
         restore_scrollback(&dir, &out);
         assert_eq!(fs::read(out.join("t1.ansi")).unwrap(), b"hello");

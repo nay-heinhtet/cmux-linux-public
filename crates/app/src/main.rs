@@ -24,6 +24,7 @@ mod mathserver;
 mod look;
 mod meta;
 mod restore;
+mod sandbox;
 mod notifications;
 mod palette;
 mod server;
@@ -139,6 +140,7 @@ fn install_app_actions(a: &adw::Application, app: &Rc<app::App>) {
         a.add_action(&act);
     };
     add("new-window", Box::new(|app| app.new_window()));
+    add("new-blank-window", Box::new(|app| app.new_blank_window()));
     add("quit", Box::new(|app| app.request_quit()));
     add("settings", Box::new(|app| {
         let w = app.windows.borrow().iter().find(|w| w.window.is_active()).or(app.windows.borrow().first()).cloned();

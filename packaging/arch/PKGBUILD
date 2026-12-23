@@ -2,7 +2,7 @@
 # Built from this source tree; run `makepkg -si` in packaging/arch.
 pkgname=cmux-linux
 pkgver=0.65.2
-pkgrel=6
+pkgrel=7
 pkgdesc="cmux for Linux: vertical-tab workspaces of terminals, a browser and coding agents"
 arch=('x86_64')
 url="https://github.com/manaflow-ai/cmux"
@@ -47,5 +47,8 @@ package() {
   for s in 16 32 64 128 256 512; do
     install -Dm644 "$_tree/packaging/icons/${s}x${s}/com.cmuxterm.CmuxLinux.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/com.cmuxterm.CmuxLinux.png"
   done
-  install -Dm644 "$_tree/crates/app/resources/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  local lic="$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 "$_tree/LICENSE" "$_tree/NOTICE" -t "$lic/"
+  install -Dm644 "$_tree/crates/app/resources/LICENSE" "$lic/LICENSE.cmux"
+  install -Dm644 "$_tree"/crates/app/resources/THIRD_PARTY_LICENSES*.md -t "$lic/"
 }

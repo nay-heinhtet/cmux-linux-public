@@ -432,7 +432,8 @@ impl App {
             HitTarget::Surface(s) => {
                 let key = self.tree.borrow().locate_surface(*s).map(|(w, ..)| w.key.clone());
                 if let Some(k) = key {
-                    let owner = self.windows.borrow().iter().find(|w| w.visible.borrow().contains(&k)).cloned().unwrap_or_else(|| win.clone());
+                    let owner = self.window_for(&k).unwrap_or_else(|| win.clone());
+                    owner.window.present();
                     self.select_workspace(&owner.id, &k);
                     self.focus_surface(&owner, *s);
                     self.open_find(&owner, Some(query));

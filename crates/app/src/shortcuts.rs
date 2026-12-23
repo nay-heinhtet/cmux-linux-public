@@ -139,6 +139,9 @@ impl App {
             "showShortcuts" => self.show_shortcuts(win),
             "reloadConfiguration" => self.reload_config(),
             "newWindow" => self.new_window(),
+            // An open dialog (the diff viewer) keeps Ctrl+N for itself.
+            "newBlankWindow" if win.window.visible_dialog().is_some() => return false,
+            "newBlankWindow" => self.new_blank_window(),
             "closeWindow" => win.window.close(),
             "toggleFullScreen" => {
                 if win.window.is_fullscreen() { win.window.unfullscreen() } else { win.window.fullscreen() }
@@ -243,7 +246,7 @@ impl App {
 
     pub fn implemented(&self, action: &str) -> bool {
         const BUILTIN: &[&str] = &[
-            "showShortcuts", "reloadConfiguration", "newWindow", "closeWindow", "toggleFullScreen", "quit", "toggleSidebar",
+            "showShortcuts", "reloadConfiguration", "newWindow", "newBlankWindow", "closeWindow", "toggleFullScreen", "quit", "toggleSidebar",
             "focusSidebar", "newTab", "newLocalWorkspace", "newBrowserWorkspace", "openFolder", "showNotifications", "jumpToUnread",
             "markOldestUnreadAndJumpNext", "markAllNotificationsRead", "clearAllNotifications", "toggleUnread", "triggerFlash",
             "nextSurface", "prevSurface", "moveSurfaceLeft", "moveSurfaceRight", "selectSurfaceByNumber", "nextSidebarTab",

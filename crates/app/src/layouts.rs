@@ -72,9 +72,9 @@ impl App {
             Err(e) => return self.error(&format!("New workspace failed: {e}")),
         };
         let _ = self.server.call("rename-workspace", json!({"key": key, "name": name, "origin": self.origin, "mutation_id": crate::app::new_id()}));
-        win.claims.borrow_mut().push(key.clone());
+        self.claim(win, &key);
         self.refresh_now();
-        if let Err(e) = self.rebuild_into(win, &key, &l) {
+        if let Err(e) = self.rebuild_into(&key, &l) {
             self.error(&format!("Applying the layout failed: {e}"));
         }
         self.refresh_now();

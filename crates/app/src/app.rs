@@ -9,6 +9,7 @@ use cmux_linux_core::state::{WindowState, WindowsFile};
 use cmux_linux_core::windows::{self, FRONTEND, PROJECTION_SCHEMA, WindowProjection};
 use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -18,6 +19,9 @@ pub struct App {
     pub tree: RefCell<Tree>,
     pub windows: RefCell<Vec<Rc<Win>>>,
     refresh_pending: Cell<bool>,
+    fit_pending: Cell<bool>,
+    /// Workspaces already told to size terminals by the latest view.
+    sized_workspaces: RefCell<std::collections::HashSet<u64>>,
     quitting: Cell<bool>,
     pub origin: String,
     pub meta: RefCell<crate::meta::MetaUpdate>,
@@ -59,6 +63,12 @@ pub struct App {
     pub hook_checks: RefCell<Vec<(String, gtk::CheckButton)>>,
     /// False until the saved window state has been read from the server.
     pub projections_loaded: Cell<bool>,
+    /// Windows closed before their saved state could be read.
+    pub closed_unloaded: RefCell<Vec<String>>,
+    /// Browser tab id -> the window that has its live page.
+    pub browser_holders: RefCell<std::collections::HashMap<String, String>>,
+    /// Saved layouts of every workspace no blank window holds.
+    pub synced_layouts: Rc<RefCell<std::collections::BTreeMap<String, cmux_linux_core::restore::SavedLayout>>>,
 }
 
 pub fn new_id() -> String {
@@ -73,6 +83,8 @@ impl App {
             tree: RefCell::new(Tree::default()),
             windows: RefCell::new(Vec::new()),
             refresh_pending: Cell::new(false),
+            fit_pending: Cell::new(false),
+            sized_workspaces: Default::default(),
             quitting: Cell::new(false),
             origin: format!("cmux-linux:{}", glib::user_name().to_string_lossy()),
             meta: RefCell::new(Default::default()),
@@ -103,6 +115,9 @@ impl App {
             canvas: RefCell::new(Default::default()),
             hook_checks: RefCell::new(Vec::new()),
             projections_loaded: Cell::new(false),
+            synced_layouts: Default::default(),
+            closed_unloaded: Default::default(),
+            browser_holders: Default::default(),
         })
     }
 
@@ -174,18 +189,10 @@ impl App {
         if states.is_empty() {
             states.push(WindowState { id: new_id(), ..Default::default() });
         }
-        let mut loaded = true;
         for st in &states {
-            let win = self.open_window(st);
-            match self.load_projection(&win.id) {
-                Some(mut proj) => {
-                    self.fill_from_backup(&win.id, &mut proj);
-                    *win.claims.borrow_mut() = proj.workspaces;
-                    *win.saved_layouts.borrow_mut() = proj.layouts;
-                }
-                None => loaded = false,
-            }
+            self.open_window(st);
         }
+        let loaded = self.load_saved_windows();
         // Until the saved window state is read from the server, nothing may
         // write it back: an empty state would overwrite the saved layouts.
         self.projections_loaded.set(loaded);
@@ -220,8 +227,47 @@ impl App {
         win
     }
 
+    /// Another view of the synced set, on the workspace you were viewing.
     pub fn new_window(self: &Rc<Self>) {
-        let st = WindowState { id: new_id(), ..Default::default() };
+        let selected = self
+            .windows
+            .borrow()
+            .iter()
+            .find(|w| w.window.is_active())
+            .or(self.windows.borrow().first())
+            .and_then(|w| w.selected.borrow().clone());
+        self.open_synced(selected);
+    }
+
+    fn open_synced(self: &Rc<Self>, selected: Option<String>) -> Rc<Win> {
+        let st = WindowState { id: new_id(), selected, ..Default::default() };
+        let win = self.open_window(&st);
+        win.window.present();
+        self.refresh_now();
+        if win.visible.borrow().is_empty() {
+            self.new_workspace(&win.id);
+        } else {
+            self.focus_current(&win);
+        }
+        self.save_windows();
+        win
+    }
+
+    /// The window to show workspace `key` in: the one in use if it has it,
+    /// else any that does, else a new synced window.
+    pub fn window_for(self: &Rc<Self>, key: &str) -> Option<Rc<Win>> {
+        let wins = self.windows.borrow().clone();
+        let state: Vec<(bool, bool)> = wins.iter().map(|w| (w.visible.borrow().iter().any(|k| k == key), w.window.is_active())).collect();
+        if let Some(i) = windows::jump_target(&state) {
+            return Some(wins[i].clone());
+        }
+        self.tree.borrow().workspace(key)?;
+        Some(self.open_synced(Some(key.to_string())))
+    }
+
+    /// A window with its own workspaces, starting with a new one.
+    pub fn new_blank_window(self: &Rc<Self>) {
+        let st = WindowState { id: new_id(), blank: true, ..Default::default() };
         let win = self.open_window(&st);
         win.window.present();
         self.new_workspace(&win.id);
@@ -251,6 +297,13 @@ impl App {
         }
     }
 
+    /// With several windows, a selection change can move a browser page.
+    fn refresh_if_mirrored(self: &Rc<Self>) {
+        if self.windows.borrow().len() > 1 {
+            self.schedule_refresh();
+        }
+    }
+
     /// Coalesces bursts of events into one snapshot fetch.
     pub fn schedule_refresh(self: &Rc<Self>) {
         if self.refresh_pending.replace(true) {
@@ -275,9 +328,10 @@ impl App {
         };
         let order: Vec<String> = tree.workspaces.iter().map(|w| w.key.clone()).collect();
         let wins = self.windows.borrow().clone();
-        let claims: Vec<Vec<String>> = wins.iter().map(|w| w.claims.borrow().clone()).collect();
+        let claims: Vec<(bool, Vec<String>)> = wins.iter().map(|w| (w.blank, w.claims.borrow().clone())).collect();
         let assigned = windows::assign(&order, &claims);
         *self.tree.borrow_mut() = tree.clone();
+        self.sync_sizing(&tree);
         self.sync_ssh();
         self.sync_hibernation();
         self.sync_canvas();
@@ -287,6 +341,7 @@ impl App {
             .iter()
             .flat_map(|w| w.all_tabs().filter(|(_, t)| !t.is_browser() && !t.dead).map(move |(_, t)| (w.key.clone(), t.surface)))
             .collect();
+        self.assign_browsers(&tree, &wins, &assigned);
         for (w, keys) in wins.iter().zip(assigned) {
             w.update(self, &tree, keys);
         }
@@ -299,7 +354,99 @@ impl App {
             .flat_map(|w| w.all_tabs().filter(|(_, t)| t.is_browser()).filter_map(|(_, t)| t.tab_resource_id.clone()))
             .collect();
         crate::cef_host::retain_tabs(&live);
+        for w in &wins {
+            w.placeholders.borrow_mut().retain(|id, _| live.contains(id));
+        }
         self.sync_cell_size();
+    }
+
+    /// The server's default fits a terminal to its smallest view, which
+    /// leaves a larger window half blank. The window in use decides instead.
+    fn sync_sizing(&self, tree: &Tree) {
+        for ws in &tree.workspaces {
+            if self.sized_workspaces.borrow().contains(&ws.id) {
+                continue;
+            }
+            match self.server.call("set-size-policy", json!({"workspace": ws.id, "policy": {"mode": "latest"}})) {
+                Ok(_) => {
+                    self.sized_workspaces.borrow_mut().insert(ws.id);
+                }
+                Err(e) => eprintln!("cmux-linux: set-size-policy failed: {e}"),
+            }
+        }
+    }
+
+    /// Gives the terminals on screen in this window its size. Resizing alone
+    /// does not move a shared terminal's grid to a window, so each one that
+    /// another window sized is attached again.
+    pub fn fit_terminals(self: &Rc<Self>, win_id: &str) {
+        if self.windows.borrow().len() < 2 || self.fit_pending.replace(true) {
+            return;
+        }
+        let (app, id) = (Rc::downgrade(self), win_id.to_string());
+        // Later than the layout pass, so the widgets have their new size.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+            let Some(app) = app.upgrade() else { return };
+            app.fit_pending.set(false);
+            let Some(win) = app.win(&id) else { return };
+            if !win.window.is_active() {
+                return;
+            }
+            let Ok(tree) = app.server.tree() else { return };
+            use vte4::prelude::*;
+            for (rid, tv) in win.terms.borrow().iter() {
+                if !tv.vte.is_mapped() {
+                    continue;
+                }
+                let (cols, rows) = (tv.vte.column_count() as i64, tv.vte.row_count() as i64);
+                let stale = tree
+                    .workspaces
+                    .iter()
+                    .flat_map(|w| w.all_tabs())
+                    .any(|(_, t)| t.terminal_resource_id.as_deref() == Some(rid.as_str()) && !t.fits(cols, rows));
+                if stale {
+                    tv.reattach();
+                }
+            }
+        });
+    }
+
+    /// A browser tab has one live widget, so it goes to one of the windows
+    /// that render its workspace, preferring one where it is on screen.
+    fn assign_browsers(&self, tree: &Tree, wins: &[Rc<Win>], assigned: &[Vec<String>]) {
+        let active = wins.iter().find(|w| w.window.is_active()).map(|w| w.id.as_str());
+        let mut showing: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut rendering: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (w, keys) in wins.iter().zip(assigned) {
+            let shown = cmux_linux_core::wsmeta::display(keys, &crate::wsmeta::store()).1;
+            let selected = w.selected.borrow().clone().filter(|k| shown.contains(k)).or_else(|| shown.first().cloned());
+            for ws in tree.workspaces.iter().filter(|ws| keys.contains(&ws.key)) {
+                let Some(screen) = ws.main_screen() else { continue };
+                for pane in &screen.panes {
+                    let on_screen = selected.as_ref() == Some(&ws.key) && w.zoom_of(&ws.key, screen).is_none_or(|z| z == pane.id);
+                    let current = w.selected_tab.borrow().get(&pane.id).copied().filter(|s| pane.tabs.iter().any(|t| t.surface == *s));
+                    let current = current.or_else(|| pane.tabs.get(pane.active_tab).or(pane.tabs.first()).map(|t| t.surface));
+                    for tab in pane.tabs.iter().filter(|t| t.is_browser()) {
+                        let Some(id) = tab.tab_resource_id.as_deref() else { continue };
+                        rendering.entry(id).or_default().push(&w.id);
+                        if on_screen && current == Some(tab.surface) {
+                            showing.entry(id).or_default().push(&w.id);
+                        }
+                    }
+                }
+            }
+        }
+        let mut holders = self.browser_holders.borrow_mut();
+        let mut next = HashMap::new();
+        for (id, all) in rendering {
+            let current = holders.get(id).map(String::as_str);
+            let pick = windows::holder(current, showing.get(id).map_or(&[], Vec::as_slice), active)
+                .or_else(|| windows::holder(current, &all, None));
+            if let Some(pick) = pick {
+                next.insert(id.to_string(), pick);
+            }
+        }
+        *holders = next;
     }
 
     // ---- projections and local state ----
@@ -320,15 +467,50 @@ impl App {
         )
     }
 
+    /// Reads the synced layouts and each window's saved state; false when the
+    /// server can't be reached. A window saved before windows synced, or
+    /// closed before now, hands its layouts to the synced set.
+    fn load_saved_windows(&self) -> bool {
+        let Some(synced) = self.load_projection(windows::SYNCED) else { return false };
+        let mut loaded = vec![(windows::SYNCED.to_string(), synced)];
+        let mut blanks = Vec::new();
+        for win in self.windows.borrow().iter() {
+            let Some(mut proj) = self.load_projection(&win.id) else { return false };
+            if win.blank {
+                self.fill_from_backup(&win.id, &mut proj);
+                blanks.push((win.clone(), proj));
+            } else {
+                loaded.push((win.id.clone(), proj));
+            }
+        }
+        let closed = self.closed_unloaded.borrow().clone();
+        for id in &closed {
+            let Some(proj) = self.load_projection(id) else { return false };
+            loaded.push((id.clone(), proj));
+        }
+        let layouts = self.gather_with_backup(&loaded);
+        windows::merge_layouts(&mut self.synced_layouts.borrow_mut(), layouts);
+        for (win, proj) in blanks {
+            *win.claims.borrow_mut() = proj.workspaces;
+            *win.saved_layouts.borrow_mut() = proj.layouts;
+        }
+        if !closed.is_empty() {
+            let synced = WindowProjection { layouts: self.synced_layouts.borrow().clone(), ..Default::default() };
+            if self.put_projection(windows::SYNCED, &synced) {
+                for id in closed {
+                    self.put_projection(&id, &WindowProjection::default());
+                }
+                self.closed_unloaded.borrow_mut().clear();
+            }
+        }
+        true
+    }
+
     /// The server came up after the app started (slow boot): read the saved
     /// window state now and rebuild the terminals a reboot took away.
     fn late_connect(self: &Rc<Self>) {
-        let wins: Vec<_> = self.windows.borrow().clone();
-        for win in &wins {
-            let Some(mut proj) = self.load_projection(&win.id) else { return self.schedule_refresh() };
-            self.fill_from_backup(&win.id, &mut proj);
-            *win.claims.borrow_mut() = proj.workspaces;
-            *win.saved_layouts.borrow_mut() = proj.layouts;
+        if !self.load_saved_windows() {
+            return self.schedule_refresh();
         }
         self.projections_loaded.set(true);
         eprintln!("cmux-linux: server reachable; saved window state loaded");
@@ -340,17 +522,24 @@ impl App {
         if !self.projections_loaded.get() {
             return;
         }
+        // The synced layouts go first: a window from before windows synced
+        // is rewritten empty only once they are stored.
+        let synced = WindowProjection { layouts: self.synced_layouts.borrow().clone(), ..Default::default() };
+        self.put_projection(windows::SYNCED, &synced);
         // Visible keys are the truth after assignment; claims add new ones.
-        let mut keys = win.visible.borrow().clone();
-        for k in win.claims.borrow().iter() {
-            if !keys.contains(k) {
-                keys.push(k.clone());
+        let mut keys = Vec::new();
+        if win.blank {
+            keys = win.visible.borrow().clone();
+            for k in win.claims.borrow().iter() {
+                if !keys.contains(k) {
+                    keys.push(k.clone());
+                }
             }
         }
         let proj = WindowProjection {
             workspaces: keys,
             selected: win.selected.borrow().clone(),
-            layouts: win.saved_layouts.borrow().clone(),
+            layouts: if win.blank { win.saved_layouts.borrow().clone() } else { Default::default() },
             focused_panes: win
                 .focused_pane
                 .borrow()
@@ -359,14 +548,27 @@ impl App {
                 .map(|(k, v)| (k.clone(), *v))
                 .collect(),
         };
+        self.put_projection(&win.id, &proj);
+    }
+
+    fn put_projection(&self, subject: &str, proj: &WindowProjection) -> bool {
         let res = self.server.call(
             "put-frontend-projection",
-            json!({"frontend": FRONTEND, "scope": "personal", "subject_key": win.id,
+            json!({"frontend": FRONTEND, "scope": "personal", "subject_key": subject,
                    "schema_version": PROJECTION_SCHEMA, "projection": proj,
                    "origin": self.origin, "mutation_id": new_id()}),
         );
-        if let Err(e) = res {
+        if let Err(e) = &res {
             eprintln!("cmux-linux: put-frontend-projection: {e}");
+        }
+        res.is_ok()
+    }
+
+    /// Claims changed: saves every window's state and layouts now.
+    pub fn save_moved(&self) {
+        self.save_windows();
+        for w in self.windows.borrow().iter() {
+            self.save_projection(w);
         }
     }
 
@@ -411,19 +613,28 @@ impl App {
             }
             return;
         }
-        // Another window stays open: this window's workspaces move to it.
+        // Another window stays open. A blank window hands its workspaces to
+        // the synced set; a synced one just goes away.
         if let Some(pos) = wins.iter().position(|w| w.id == id) {
             let closing = wins[pos].clone();
             for tv in closing.terms.borrow().values() {
                 tv.retire();
             }
-            let _ = self.server.call(
-                "put-frontend-projection",
-                json!({"frontend": FRONTEND, "scope": "personal", "subject_key": id,
-                       "schema_version": PROJECTION_SCHEMA, "projection": WindowProjection::default(),
-                       "origin": self.origin, "mutation_id": new_id()}),
-            );
             self.windows.borrow_mut().remove(pos);
+            if !self.projections_loaded.get() {
+                self.closed_unloaded.borrow_mut().push(id.to_string());
+            }
+            if closing.blank {
+                windows::merge_layouts(&mut self.synced_layouts.borrow_mut(), closing.saved_layouts.borrow().clone());
+            }
+            // Store the layouts where they live now before emptying this one.
+            let other = self.windows.borrow().first().cloned();
+            if let Some(w) = other {
+                self.save_projection(&w);
+            }
+            if self.projections_loaded.get() {
+                self.put_projection(id, &WindowProjection::default());
+            }
             self.save_windows();
             self.schedule_refresh();
         }
@@ -461,6 +672,24 @@ impl App {
     }
 
     // ---- workspace actions ----
+
+    /// Hands the saved layouts of `keys` to the store `dest`.
+    pub fn move_layouts(&self, keys: &[String], dest: &Rc<RefCell<std::collections::BTreeMap<String, cmux_linux_core::restore::SavedLayout>>>) {
+        let mut stores = vec![self.synced_layouts.clone()];
+        stores.extend(self.windows.borrow().iter().filter(|w| w.blank).map(|w| w.saved_layouts.clone()));
+        for store in stores.iter().filter(|s| !Rc::ptr_eq(s, dest)) {
+            let moved = windows::take_layouts(&mut store.borrow_mut(), keys);
+            dest.borrow_mut().extend(moved);
+        }
+    }
+
+    /// Gives workspace `key` to `win`. Synced windows claim nothing: they
+    /// show every workspace no blank window holds.
+    pub fn claim(&self, win: &Win, key: &str) {
+        if win.blank {
+            win.claims.borrow_mut().push(key.to_string());
+        }
+    }
 
     fn cwd_of_current(&self, win: &Win) -> Option<String> {
         let surface = self.current_surface(win)?;
@@ -500,8 +729,7 @@ impl App {
         };
         let key = self.tree.borrow().locate_surface(surface).map(|(w, ..)| w.key.clone());
         let Some(key) = key else { return };
-        let owner = self.windows.borrow().iter().find(|w| w.visible.borrow().contains(&key)).cloned();
-        let Some(win) = owner.or_else(|| self.windows.borrow().first().cloned()) else { return };
+        let Some(win) = self.window_for(&key) else { return };
         self.select_workspace(&win.id, &key);
         self.focus_surface(&win, surface);
         win.window.present();
@@ -584,7 +812,7 @@ impl App {
             self.error(&format!("Could not start a terminal: {e}"));
         }
         if let Some(win) = self.win(win_id) {
-            win.claims.borrow_mut().push(key.clone());
+            self.claim(&win, &key);
             *win.selected.borrow_mut() = Some(key);
             self.refresh_now();
             self.save_projection(&win);
@@ -714,6 +942,8 @@ impl App {
         }
         *win.selected.borrow_mut() = Some(key.to_string());
         win.show_selected(&self.tree.borrow());
+        self.refresh_if_mirrored();
+        self.fit_terminals(win_id);
         self.focus_current(&win);
         if let (Some(p), Some(s)) = (self.current_pane(&win), self.current_surface(&win)) {
             self.report_focus(p, s);
@@ -916,6 +1146,8 @@ impl App {
         }
         let pane_id = pane.id;
         drop(tree);
+        self.refresh_if_mirrored();
+        self.fit_terminals(&win.id);
         self.report_focus(pane_id, surface);
         if !self.navigating_history.get() {
             self.note_focus(surface);
@@ -1024,6 +1256,8 @@ impl App {
         }
         let pane_id = pane.id;
         drop(tree);
+        self.refresh_if_mirrored();
+        self.fit_terminals(&win.id);
         self.report_focus(pane_id, surface);
         if !self.navigating_history.get() {
             self.note_focus(surface);
@@ -1049,8 +1283,22 @@ impl App {
 
     pub fn toggle_zoom(self: &Rc<Self>, win: &Rc<Win>) {
         let Some(pane) = self.current_pane(win) else { return };
-        if let Err(e) = self.server.call("zoom-pane", json!({"pane": pane, "mode": "toggle"})) {
-            return self.error(&format!("Zoom failed: {e}"));
+        let Some(key) = win.selected.borrow().clone() else { return };
+        let found = self.tree.borrow().workspace(&key).and_then(|w| w.main_screen()).map(|s| (win.zoom_of(&key, s), s.zoomed_pane));
+        let Some((shown, server)) = found else { return };
+        let want = shown.is_none().then_some(pane);
+        if self.windows.borrow().len() > 1 {
+            // Zoom is per window, so the server's (shared) zoom stays put.
+            win.zoom.borrow_mut().insert(key, want);
+        } else {
+            win.zoom.borrow_mut().remove(&key);
+            let (pane, mode) = match want {
+                Some(p) => (p, "on"),
+                None => (server.unwrap_or(pane), "off"),
+            };
+            if let Err(e) = self.server.call("zoom-pane", json!({"pane": pane, "mode": mode})) {
+                return self.error(&format!("Zoom failed: {e}"));
+            }
         }
         self.refresh_now();
         self.focus_current(win);
@@ -1143,15 +1391,46 @@ impl App {
         self.split_browser(win, "right", uri);
     }
 
-    pub fn browser_widget(self: &Rc<Self>, _win_id: &str, tab: &Tab) -> gtk::Widget {
+    pub fn browser_widget(self: &Rc<Self>, win_id: &str, tab: &Tab) -> gtk::Widget {
         match &tab.tab_resource_id {
             Some(id) => {
+                if self.browser_holders.borrow().get(id).is_some_and(|h| h != win_id) {
+                    return self.elsewhere(win_id, id);
+                }
                 let key = self.tree.borrow().locate_surface(tab.surface).map(|(w, ..)| w.key.clone());
                 let proxy = key.and_then(|k| self.proxy_port_for(&k).map(|p| (p, k)));
                 crate::cef_host::widget_for(self, id, tab.surface, tab.url.as_deref(), proxy)
             }
             None => gtk::Label::new(Some("Browser tab without an id")).upcast(),
         }
+    }
+
+    /// Stands in for a browser page that is live in another window. Kept per
+    /// window and tab so a refresh doesn't swap the widget.
+    fn elsewhere(self: &Rc<Self>, win_id: &str, tab_id: &str) -> gtk::Widget {
+        let Some(win) = self.win(win_id) else { return gtk::Box::new(gtk::Orientation::Vertical, 0).upcast() };
+        if let Some(w) = win.placeholders.borrow().get(tab_id) {
+            return w.clone();
+        }
+        let b = gtk::Button::with_label("Open in another window");
+        b.add_css_class("pill");
+        b.set_halign(gtk::Align::Center);
+        b.set_valign(gtk::Align::Center);
+        let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        outer.set_hexpand(true);
+        outer.set_vexpand(true);
+        b.set_vexpand(true);
+        outer.append(&b);
+        let (app, win_id, tab_id_owned) = (Rc::downgrade(self), win_id.to_string(), tab_id.to_string());
+        b.connect_clicked(move |_| {
+            if let Some(app) = app.upgrade() {
+                app.browser_holders.borrow_mut().insert(tab_id_owned.clone(), win_id.clone());
+                app.schedule_refresh();
+            }
+        });
+        let widget: gtk::Widget = outer.upcast();
+        win.placeholders.borrow_mut().insert(tab_id.to_string(), widget.clone());
+        widget
     }
 
     /// The browser view of the focused tab, if it is a browser.
@@ -1357,8 +1636,7 @@ impl App {
                 }
             }
             "select-workspace-key" => {
-                let owner = self.windows.borrow().iter().find(|w| w.visible.borrow().iter().any(|k| k == arg)).cloned();
-                if let Some(w) = owner {
+                if let Some(w) = self.window_for(arg) {
                     self.select_workspace(&w.id, arg);
                     w.window.present();
                 }

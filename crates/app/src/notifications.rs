@@ -89,13 +89,7 @@ impl App {
         self.mark_read(std::slice::from_ref(&item.note.id));
         let Some((key, surface)) = &item.target else { return };
         // The workspace may live in another window.
-        let owner = self
-            .windows
-            .borrow()
-            .iter()
-            .find(|w| w.visible.borrow().contains(key))
-            .cloned()
-            .unwrap_or_else(|| win.clone());
+        let owner = self.window_for(key).unwrap_or_else(|| win.clone());
         self.select_workspace(&owner.id, key);
         self.focus_surface(&owner, *surface);
         owner.window.present();

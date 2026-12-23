@@ -216,6 +216,18 @@ mod tests {
     }
 
     #[test]
+    fn new_blank_window_is_ctrl_n() {
+        assert_eq!(find("newBlankWindow").to_string(), "Ctrl+N");
+        let n = find("newBlankWindow");
+        let others: Vec<&str> = MAC_DEFAULTS
+            .iter()
+            .filter(|m| m.action != "newBlankWindow" && context(m.action) == "global" && to_linux(m).as_ref() == Some(&n))
+            .map(|m| m.action)
+            .collect();
+        assert!(others.is_empty(), "{others:?}");
+    }
+
+    #[test]
     fn parses_user_accels() {
         let a = parse_accel("ctrl+shift+[").unwrap();
         assert_eq!((a.key.as_str(), a.ctrl, a.shift, a.alt), ("bracketleft", true, true, false));

@@ -330,6 +330,15 @@ pub fn pane_widget(view: &Rc<WorkspaceView>, pane: u64, ctx: &BuildCtx) -> gtk::
     frame.upcast()
 }
 
+/// Takes a tab widget out of whichever pane holds it, in any window.
+pub fn detach(w: &gtk::Widget) {
+    match w.parent().and_downcast::<gtk::Stack>() {
+        Some(stack) => stack.remove(w),
+        None if w.parent().is_some() => w.unparent(),
+        None => {}
+    }
+}
+
 fn update_pane(pv: &Rc<PaneView>, pane: &Pane, ctx: &BuildCtx) {
     let surfaces: Vec<u64> = pane.tabs.iter().map(|t| t.surface).collect();
     // Local selection wins; fall back to the server default for new panes.
@@ -455,9 +464,7 @@ fn update_pane(pv: &Rc<PaneView>, pane: &Pane, ctx: &BuildCtx) {
     }
     for (s, w) in &wanted {
         if w.parent().as_ref() != Some(pv.stack.upcast_ref()) {
-            if w.parent().is_some() {
-                w.unparent();
-            }
+            detach(w);
             pv.stack.add_named(w, Some(&s.to_string()));
         }
     }

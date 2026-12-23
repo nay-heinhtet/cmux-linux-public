@@ -15,6 +15,8 @@ pub struct WindowState {
     pub sidebar_width: f64,
     pub sidebar_visible: bool,
     pub selected: Option<String>,
+    /// A blank window shows only its own workspaces; others are synced.
+    pub blank: bool,
 }
 
 impl Default for WindowState {
@@ -27,6 +29,7 @@ impl Default for WindowState {
             sidebar_width: 240.0,
             sidebar_visible: true,
             selected: None,
+            blank: false,
         }
     }
 }
@@ -83,6 +86,7 @@ mod tests {
         std::fs::write(&path, r#"{"sessions":{"s":[{"id":"x"}]}}"#).unwrap();
         let g = WindowsFile::load_from(&path);
         assert_eq!(g.sessions["s"][0].width, 1280);
+        assert!(!g.sessions["s"][0].blank);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

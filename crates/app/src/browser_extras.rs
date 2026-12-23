@@ -142,7 +142,7 @@ impl App {
         self.refresh_now();
         let new = self.tree.borrow().workspaces.iter().map(|w| w.key.clone()).find(|k| !before.contains(k));
         if let Some(k) = new {
-            win.claims.borrow_mut().push(k.clone());
+            self.claim(win, &k);
             self.refresh_now();
             self.select_workspace(&win.id, &k);
         }

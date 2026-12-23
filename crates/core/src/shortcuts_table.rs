@@ -7,6 +7,7 @@ pub const MAC_DEFAULTS: &[MacShortcut] = &[
     MacShortcut { action: "reloadConfiguration", label: "Reload Configuration", key: Some(","), cmd: true, shift: true, opt: false, ctrl: false },
     MacShortcut { action: "showHideAllWindows", label: "Show/Hide All Windows", key: Some("."), cmd: true, shift: false, opt: true, ctrl: true },
     MacShortcut { action: "globalSearch", label: "Global Search", key: Some("f"), cmd: true, shift: false, opt: true, ctrl: false },
+    MacShortcut { action: "newBlankWindow", label: "New Blank Window", key: Some("n"), cmd: false, shift: false, opt: false, ctrl: true },
     MacShortcut { action: "newWindow", label: "New Window", key: Some("n"), cmd: true, shift: true, opt: false, ctrl: false },
     MacShortcut { action: "closeWindow", label: "Close Window", key: Some("w"), cmd: true, shift: false, opt: false, ctrl: true },
     MacShortcut { action: "toggleFullScreen", label: "Toggle Full Screen", key: Some("f"), cmd: true, shift: false, opt: false, ctrl: true },

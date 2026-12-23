@@ -210,10 +210,14 @@ fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(9333)
 }
 
-/// Starts CEF once, on first use. Returns false when it cannot start.
+/// Starts CEF once, on first use. Returns false when it cannot start, which
+/// includes a system without a usable sandbox: pages never run unsandboxed.
 pub fn ensure_started(session: &str) -> bool {
     if STATE.with(|s| s.borrow().is_some()) {
         return true;
+    }
+    if !crate::sandbox::available() {
+        return false;
     }
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = args::Args::new();
@@ -223,7 +227,7 @@ pub fn ensure_started(session: &str) -> bool {
     let dir = cef_dir().unwrap_or_default();
     let exe = crate::self_exe();
     let settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: 0,
         windowless_rendering_enabled: 1,
         external_message_pump: 1,
         remote_debugging_port: port as i32,
@@ -522,7 +526,8 @@ pub fn widget_for(app: &Rc<CmuxApp>, tab_id: &str, surface: u64, url: Option<&st
         return v.root.clone().upcast();
     }
     if !ensure_started(&app.server.session) {
-        let l = gtk::Label::new(Some("Chromium could not start (see log)."));
+        let l = gtk::Label::new(Some(if crate::sandbox::available() { "Chromium could not start (see log)." } else { crate::sandbox::MISSING }));
+        l.set_wrap(true);
         return l.upcast();
     }
     let v = build_view(app, tab_id);
@@ -672,9 +677,7 @@ pub fn retain_tabs(live: &std::collections::HashSet<String>) {
         if let Some(h) = v.browser.borrow().as_ref().and_then(|b| b.host()) {
             h.close_browser(1);
         }
-        if v.root.parent().is_some() {
-            v.root.unparent();
-        }
+        crate::layout::detach(v.root.upcast_ref());
     }
     register_provider();
 }

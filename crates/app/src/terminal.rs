@@ -16,6 +16,7 @@ pub struct TermView {
     pub alive: Cell<bool>,
     /// Set when the app wants this attach to end (tab closed, window gone).
     pub retired: Cell<bool>,
+    reattaching: Cell<bool>,
     pub started: Cell<bool>,
     /// Pid of the attach client, for hanging it up on retire.
     pub child: Cell<Option<i32>>,
@@ -47,6 +48,7 @@ impl TermView {
             surface: Cell::new(surface),
             alive: Cell::new(false),
             retired: Cell::new(false),
+            reattaching: Cell::new(false),
             started: Cell::new(false),
             child: Cell::new(None),
             on_focus: RefCell::new(None),
@@ -74,6 +76,10 @@ impl TermView {
             let Some(tv) = weak.upgrade() else { return };
             tv.alive.set(false);
             if tv.retired.get() {
+                return;
+            }
+            if tv.reattaching.replace(false) {
+                tv.spawn();
                 return;
             }
             // The attach client ended but the server terminal may still be
@@ -157,6 +163,20 @@ impl TermView {
     pub fn retire(&self) {
         self.retired.set(true);
         if let Some(pid) = self.child.take() {
+            unsafe {
+                libc::kill(pid, libc::SIGHUP);
+            }
+        }
+    }
+
+    /// Restarts the attach client. A fresh attach takes the terminal's size
+    /// under the `latest` policy, so the grid becomes this view's.
+    pub fn reattach(&self) {
+        if self.retired.get() || !self.alive.get() {
+            return;
+        }
+        if let Some(pid) = self.child.take() {
+            self.reattaching.set(true);
             unsafe {
                 libc::kill(pid, libc::SIGHUP);
             }

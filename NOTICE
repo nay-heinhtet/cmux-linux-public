@@ -1,0 +1,33 @@
+cmux-linux
+Copyright (C) 2026 nay-heinhtet
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It comes with NO WARRANTY. See LICENSE for the full text.
+
+Origin
+------
+
+cmux-linux is an unofficial Linux port of cmux
+(https://github.com/manaflow-ai/cmux), Copyright (c) 2024-present Manaflow, Inc.
+and contributors, licensed GPL-3.0-or-later. It is not made, supported or
+endorsed by Manaflow, Inc. "cmux" and its logo belong to their owner.
+
+It is a modified work, based on cmux commit
+dd0ff4a4222eb9d2be1c577b6cd6221cf2e489b9 (27 November 2026). Changes began on
+28 November 2026. The app itself is
+new Rust code written to follow the Mac app's behaviour. These parts are taken
+or generated from cmux:
+
+- the translations and the keyboard shortcut table
+- the Chief prompt, adapted for Linux
+- the app icon
+
+Third-party parts
+-----------------
+
+- crates/app/resources/LICENSE: cmux's own licence notice
+- crates/app/resources/THIRD_PARTY_LICENSES.md: third-party parts listed by cmux
+- crates/app/resources/THIRD_PARTY_LICENSES_LINUX.md: parts this port adds
+  (KaTeX, marked, DOMPurify, terminal colour themes)

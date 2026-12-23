@@ -7,21 +7,26 @@ use crate::window::Win;
 use adw::prelude::*;
 use std::rc::Rc;
 
-pub const REPO: &str = "https://github.com/manaflow-ai/cmux";
+/// Where users of this port report problems; never the upstream tracker.
+pub const REPO: &str = "https://github.com/nay-heinhtet/cmux-linux-public";
 
 impl App {
     /// Mac About window (`Sources/App/About`, `AboutLicenseContent`).
     pub fn show_about(&self) {
         let d = adw::AboutDialog::new();
-        d.set_application_name("cmux");
+        d.set_application_name("cmux-linux");
+        d.set_comments("Unofficial Linux port of cmux. Not made, supported or endorsed by Manaflow, Inc.");
         d.set_application_icon("com.cmuxterm.CmuxLinux");
-        d.set_version(&format!("{} ({})", cmux_linux_core::update::BASE_VERSION, tr("Linux port")));
-        d.set_developer_name("Manaflow, Inc.");
-        d.set_website("https://cmux.com");
+        d.set_version(&format!("{} (unofficial Linux port)", cmux_linux_core::update::BASE_VERSION));
+        d.set_developer_name("nay-heinhtet");
+        d.set_copyright("© 2026 nay-heinhtet\n© 2024-present Manaflow, Inc. (cmux)");
+        d.set_website(REPO);
+        d.add_acknowledgement_section(Some("Based on cmux by"), &["Manaflow, Inc. https://cmux.com"]);
         d.set_issue_url(&format!("{REPO}/issues/new"));
-        d.set_license_type(gtk::License::Custom);
-        d.set_license(include_str!("../resources/LICENSE"));
+        d.set_license_type(gtk::License::Gpl30);
+        d.add_legal_section("cmux", None, gtk::License::Custom, Some(include_str!("../resources/LICENSE")));
         d.add_legal_section(&tr("Third-Party Licenses"), None, gtk::License::Custom, Some(include_str!("../resources/THIRD_PARTY_LICENSES.md")));
+        d.add_legal_section("Math view and themes", None, gtk::License::Custom, Some(include_str!("../resources/THIRD_PARTY_LICENSES_LINUX.md")));
         d.add_legal_section(
             "Linux port",
             None,

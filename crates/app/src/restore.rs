@@ -2,24 +2,43 @@
 //! rebuild workspaces whose processes are gone (see `core::restore`).
 
 use crate::app::App;
-use crate::window::Win;
 use cmux_linux_core::model::{Layout, SplitDir};
-use cmux_linux_core::backup;
+use cmux_linux_core::{backup, windows};
 use cmux_linux_core::restore::{self, SavedLayout, SavedTab, Step};
 use gtk::glib;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 const SCROLLBACK_ROWS: u64 = 3000;
 const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// Saved layouts and the workspaces they cover: one for the synced set (even
+/// with no synced window open), one per blank window.
+struct Store {
+    subject: String,
+    keys: Vec<String>,
+    layouts: Rc<RefCell<BTreeMap<String, SavedLayout>>>,
+}
+
 pub fn scrollback_dir(session: &str) -> PathBuf {
     cmux_linux_core::state::state_dir().join("scrollback").join(session)
 }
 
 impl App {
+    fn layout_stores(&self) -> Vec<Store> {
+        let order: Vec<String> = self.tree.borrow().workspaces.iter().map(|w| w.key.clone()).collect();
+        let blanks: Vec<_> = self.windows.borrow().iter().filter(|w| w.blank).cloned().collect();
+        let claims: Vec<Vec<String>> = blanks.iter().map(|w| w.claims.borrow().clone()).collect();
+        let mut keys = windows::store_keys(&order, &claims).into_iter();
+        let synced = Store { subject: windows::SYNCED.into(), keys: keys.next().unwrap_or_default(), layouts: self.synced_layouts.clone() };
+        std::iter::once(synced)
+            .chain(blanks.iter().zip(keys).map(|(w, keys)| Store { subject: w.id.clone(), keys, layouts: w.saved_layouts.clone() }))
+            .collect()
+    }
+
     /// Captures layouts and scrollback for every shown workspace.
     pub fn capture_restore_state(self: &Rc<Self>) {
         // Not connected yet: every workspace looks empty, and pruning would
@@ -31,9 +50,8 @@ impl App {
         let dir = scrollback_dir(&self.server.session);
         let _ = std::fs::create_dir_all(&dir);
         let mut keep_files = std::collections::HashSet::new();
-        for win in self.windows.borrow().iter() {
-            let keys = win.visible.borrow().clone();
-            let mut saved = win.saved_layouts.borrow_mut();
+        for Store { keys, layouts, .. } in self.layout_stores() {
+            let mut saved = layouts.borrow_mut();
             saved.retain(|k, _| keys.contains(k));
             for key in keys {
                 let Some(ws) = tree.workspace(&key) else { continue };
@@ -98,17 +116,11 @@ impl App {
             return;
         }
         let snap: backup::Snapshot = self
-            .windows
-            .borrow()
-            .iter()
-            .map(|w| {
-                let p = cmux_linux_core::windows::WindowProjection {
-                    workspaces: w.visible.borrow().clone(),
-                    selected: w.selected.borrow().clone(),
-                    layouts: w.saved_layouts.borrow().clone(),
-                    ..Default::default()
-                };
-                (w.id.clone(), p)
+            .layout_stores()
+            .into_iter()
+            .map(|st| {
+                let p = windows::WindowProjection { workspaces: st.keys, layouts: st.layouts.borrow().clone(), ..Default::default() };
+                (st.subject, p)
             })
             .collect();
         // Never let an empty state push out good backups.
@@ -124,23 +136,27 @@ impl App {
 
     /// The server's saved state lost layouts (bad save, damaged file): take
     /// them from the newest disk backup so the rebuild still has them.
-    pub fn fill_from_backup(&self, win_id: &str, proj: &mut cmux_linux_core::windows::WindowProjection) {
+    pub fn fill_from_backup(&self, win_id: &str, proj: &mut windows::WindowProjection) {
         let Some((dir, snap)) = backup::latest(&backup::root(&self.server.session)) else { return };
         let Some(b) = backup::layouts_for(&snap, win_id) else { return };
-        let mut added = 0;
-        for (k, l) in &b.layouts {
-            if !proj.layouts.contains_key(k) {
-                proj.layouts.insert(k.clone(), l.clone());
-                if !proj.workspaces.contains(k) {
-                    proj.workspaces.push(k.clone());
-                }
-                added += 1;
-            }
-        }
+        let added = windows::fill(proj, b);
         if added > 0 {
             backup::restore_scrollback(&dir, &scrollback_dir(&self.server.session));
             eprintln!("cmux-linux: took {added} layouts from backup {}", dir.display());
         }
+    }
+
+    /// The synced set's layouts: the saved projections, then the backup.
+    pub fn gather_with_backup(&self, loaded: &[(String, windows::WindowProjection)]) -> BTreeMap<String, SavedLayout> {
+        let latest = backup::latest(&backup::root(&self.server.session));
+        let layouts = windows::gather_synced(loaded, latest.as_ref().map(|(_, s)| s));
+        if let Some((dir, _)) = &latest
+            && layouts.keys().any(|k| !loaded.iter().any(|(_, p)| p.layouts.contains_key(k)))
+        {
+            backup::restore_scrollback(dir, &scrollback_dir(&self.server.session));
+            eprintln!("cmux-linux: took layouts from backup {}", dir.display());
+        }
+        layouts
     }
 
     /// Recent styled history plus the visible screen, as ANSI bytes.
@@ -170,17 +186,17 @@ impl App {
     pub fn rebuild_lost_layouts(self: &Rc<Self>) {
         let tree = self.tree.borrow().clone();
         let mut jobs = Vec::new();
-        for win in self.windows.borrow().iter() {
-            for (key, saved) in win.saved_layouts.borrow().iter() {
+        for Store { keys, layouts, .. } in self.layout_stores() {
+            for (key, saved) in layouts.borrow().iter().filter(|(k, _)| keys.contains(k)) {
                 let Some(ws) = tree.workspace(key) else { continue };
                 let pty_tabs = ws.all_tabs().filter(|(_, t)| !t.is_browser()).count();
                 if restore::needs_rebuild(saved, pty_tabs) {
-                    jobs.push((win.clone(), key.clone(), saved.clone()));
+                    jobs.push((key.clone(), saved.clone()));
                 }
             }
         }
-        for (win, key, saved) in jobs {
-            if let Err(e) = self.rebuild(&win, &key, &saved) {
+        for (key, saved) in jobs {
+            if let Err(e) = self.rebuild(&key, &saved) {
                 eprintln!("cmux-linux: rebuilding workspace {key}: {e}");
             }
         }
@@ -190,11 +206,11 @@ impl App {
     }
 
     /// Builds `saved` into workspace `key` (also used by layout templates).
-    pub fn rebuild_into(self: &Rc<Self>, win: &Rc<Win>, key: &str, saved: &SavedLayout) -> Result<(), String> {
-        self.rebuild(win, key, saved)
+    pub fn rebuild_into(self: &Rc<Self>, key: &str, saved: &SavedLayout) -> Result<(), String> {
+        self.rebuild(key, saved)
     }
 
-    fn rebuild(self: &Rc<Self>, _win: &Rc<Win>, key: &str, saved: &SavedLayout) -> Result<(), String> {
+    fn rebuild(self: &Rc<Self>, key: &str, saved: &SavedLayout) -> Result<(), String> {
         // Surviving (browser-only) panes are replaced by the saved layout.
         let leftovers: Vec<u64> =
             self.tree.borrow().workspace(key).map(|w| w.all_tabs().map(|(_, t)| t.surface).collect()).unwrap_or_default();
