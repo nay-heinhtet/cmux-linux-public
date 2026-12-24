@@ -8,6 +8,7 @@
 
 use crate::model::{Layout, Pane, Screen, SplitDir};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -19,6 +20,21 @@ pub struct SavedTab {
     pub name: Option<String>,
     /// `term_…` resource id of the terminal whose scrollback was saved.
     pub terminal: Option<String>,
+    /// The agent chat last seen in this tab, offered again after a rebuild.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
+}
+
+/// The link from a tab to an agent chat the agent keeps on disk.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Chat {
+    /// "claude".
+    pub agent: String,
+    /// The agent's own id for the chat.
+    pub session: String,
+    /// The folder it ran in.
+    pub cwd: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
@@ -60,6 +76,27 @@ impl SavedLayout {
             panes.push(SavedPane { id: p.id, tabs, active: p.active_tab });
         }
         Some(Self { layout, panes, zoomed: screen.zoomed_pane })
+    }
+
+    /// The chat links held here, by terminal.
+    pub fn chats(&self) -> HashMap<String, Chat> {
+        self.panes
+            .iter()
+            .flat_map(|p| &p.tabs)
+            .filter_map(|t| Some((t.terminal.clone()?, t.chat.clone()?)))
+            .collect()
+    }
+
+    /// Links each tab to the chat known for its terminal.
+    pub fn set_chats(&mut self, chats: &HashMap<String, Chat>) {
+        for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+            tab.chat = tab.terminal.as_ref().and_then(|t| chats.get(t)).cloned();
+            if let Some(c) = &mut tab.chat
+                && c.cwd.is_none()
+            {
+                c.cwd = tab.cwd.clone();
+            }
+        }
     }
 
     fn first_cwd(&self, pane: u64) -> Option<String> {
@@ -170,5 +207,35 @@ mod tests {
         assert!(!needs_rebuild(&browsers_only, 0));
         let round: SavedLayout = serde_json::from_value(serde_json::to_value(grid()).unwrap()).unwrap();
         assert_eq!(round, grid());
+    }
+
+    fn one_tab(terminal: &str, cwd: &str) -> SavedLayout {
+        let tab = SavedTab { kind: "pty".into(), cwd: Some(cwd.into()), terminal: Some(terminal.into()), ..Default::default() };
+        SavedLayout { layout: Layout::Leaf { pane: 1 }, panes: vec![SavedPane { id: 1, tabs: vec![tab], active: 0 }], zoomed: None }
+    }
+
+    fn chat(id: &str, cwd: Option<&str>) -> Chat {
+        Chat { agent: "claude".into(), session: id.into(), cwd: cwd.map(Into::into) }
+    }
+
+    #[test]
+    fn chat_links_follow_their_terminal() {
+        let mut l = one_tab("term_a", "/proj");
+        l.set_chats(&HashMap::from([("term_a".into(), chat("s1", None))]));
+        assert_eq!(l.panes[0].tabs[0].chat, Some(chat("s1", Some("/proj"))), "a new link takes the tab's folder");
+        let known = l.chats();
+        let mut later = one_tab("term_a", "/elsewhere");
+        later.set_chats(&known);
+        assert_eq!(later.panes[0].tabs[0].chat, Some(chat("s1", Some("/proj"))), "a kept link keeps its folder");
+        let mut other = one_tab("term_b", "/proj");
+        other.set_chats(&known);
+        assert_eq!(other.panes[0].tabs[0].chat, None);
+    }
+
+    #[test]
+    fn state_saved_without_chat_links_loads() {
+        let t: SavedTab = serde_json::from_str(r#"{"kind":"pty","cwd":"/a","terminal":"term_a"}"#).unwrap();
+        assert_eq!(t.chat, None);
+        assert!(!serde_json::to_string(&t).unwrap().contains("chat"), "no link, no new key");
     }
 }

@@ -26,6 +26,8 @@ pub struct App {
     pub origin: String,
     pub meta: RefCell<crate::meta::MetaUpdate>,
     pub meta_targets: crate::meta::Targets,
+    /// Chats offered in rebuilt terminals, by surface, until they are resumed.
+    pub pending_chats: RefCell<HashMap<u64, cmux_linux_core::restore::Chat>>,
     /// The open question dialog and its handler, so tests can answer it.
     pending_dialog: RefCell<Option<(adw::AlertDialog, Rc<dyn Fn(&str)>)>>,
     /// Blocked agents the person has already looked at (local, like focus).
@@ -89,6 +91,7 @@ impl App {
             origin: format!("cmux-linux:{}", glib::user_name().to_string_lossy()),
             meta: RefCell::new(Default::default()),
             meta_targets: Default::default(),
+            pending_chats: Default::default(),
             pending_dialog: RefCell::new(None),
             seen_blocked: RefCell::new(Default::default()),
             dismissed_notes: RefCell::new(Default::default()),

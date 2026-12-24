@@ -45,7 +45,7 @@ impl App {
         let screen = tree.workspace(&key)?.main_screen()?.clone();
         SavedLayout::capture(&screen, |pane, i| {
             let t = &pane.tabs[i];
-            SavedTab { kind: t.kind.clone(), cwd: (!t.is_browser()).then(|| self.surface_cwd(t.surface)).flatten(), url: t.url.clone(), name: t.name.clone(), terminal: None }
+            SavedTab { kind: t.kind.clone(), cwd: (!t.is_browser()).then(|| self.surface_cwd(t.surface)).flatten(), url: t.url.clone(), name: t.name.clone(), terminal: None, chat: None }
         })
     }
 

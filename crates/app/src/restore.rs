@@ -4,7 +4,7 @@
 use crate::app::App;
 use cmux_linux_core::model::{Layout, SplitDir};
 use cmux_linux_core::{backup, windows};
-use cmux_linux_core::restore::{self, SavedLayout, SavedTab, Step};
+use cmux_linux_core::restore::{self, Chat, SavedLayout, SavedTab, Step};
 use gtk::glib;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -13,6 +13,24 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 const SCROLLBACK_ROWS: u64 = 3000;
+
+/// What a rebuilt terminal runs: its saved history ($0, or /dev/null), then,
+/// when it held a chat ($1), a one-key offer to resume it, then the shell.
+/// A failed read (no input at all) never resumes.
+const RESTORED_TAB: &str = r#"
+if [ "$0" != /dev/null ]; then cat -- "$0"; printf '\033[2m── restored after restart ──\033[0m\r\n'; fi
+if [ -n "$1" ]; then
+  printf 'Press Enter to resume this Claude chat, or any other key for a shell. '
+  if IFS= read -rsn1 key && [ -z "$key" ]; then
+    printf '\n'
+    claude=$(command -v claude || echo "$HOME/.local/bin/claude")
+    if [ -x "$claude" ]; then "$claude" --resume "$1"; else printf 'claude was not found. Run: claude --resume %s\n' "$1"; fi
+  else
+    printf '\n'
+  fi
+fi
+exec "${SHELL:-/bin/bash}"
+"#;
 const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Saved layouts and the workspaces they cover: one for the synced set (even
@@ -47,6 +65,7 @@ impl App {
             return;
         }
         let tree = self.tree.borrow().clone();
+        let chats = self.known_chats(&tree);
         let dir = scrollback_dir(&self.server.session);
         let _ = std::fs::create_dir_all(&dir);
         let mut keep_files = std::collections::HashSet::new();
@@ -79,9 +98,11 @@ impl App {
                         url: t.url.clone(),
                         name: t.name.clone(),
                         terminal: t.terminal_resource_id.clone(),
+                        chat: None,
                     }
                 });
-                if let Some(l) = layout {
+                if let Some(mut l) = layout {
+                    l.set_chats(&chats);
                     saved.insert(key, l);
                 }
             }
@@ -107,6 +128,34 @@ impl App {
             self.save_projection(w);
         }
         self.maybe_backup(&dir);
+    }
+
+    /// The chat of each terminal: what the saved layouts remember, then the
+    /// offers still waiting for their key, then what is running now.
+    fn known_chats(&self, tree: &cmux_linux_core::model::Tree) -> HashMap<String, Chat> {
+        let mut chats: HashMap<String, Chat> = self
+            .layout_stores()
+            .iter()
+            .flat_map(|s| s.layouts.borrow().values().flat_map(|l| l.chats()).collect::<Vec<_>>())
+            .collect();
+        let pending = self.pending_chats.borrow();
+        for (_, t) in tree.workspaces.iter().flat_map(|w| w.all_tabs()) {
+            if let (Some(id), Some(chat)) = (&t.terminal_resource_id, pending.get(&t.surface)) {
+                chats.insert(id.clone(), chat.clone());
+            }
+        }
+        let out = std::process::Command::new(crate::server::cmux_tui_bin())
+            .args(["--session", &self.server.session, "agent", "list", "--json"])
+            .output();
+        let list = out.ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).unwrap_or_default();
+        for a in list.as_array().into_iter().flatten().filter(|a| a["extra"]["agent"] == "claude") {
+            if let (Some(t), Some(s)) = (a["terminal_id"].as_str(), a["extra"]["agent_session_id"].as_str())
+                && !s.is_empty()
+            {
+                chats.insert(t.into(), Chat { agent: "claude".into(), session: s.into(), cwd: None });
+            }
+        }
+        chats
     }
 
     /// Every 5 minutes, copies layouts and scrollback to a disk backup.
@@ -253,24 +302,28 @@ impl App {
         for p in &saved.panes {
             let (Some(&new_pane), Some(&placeholder)) = (map.get(&p.id), first_surface.get(&p.id)) else { continue };
             for t in &p.tabs {
-                let cwd = t.cwd.clone().filter(|c| std::path::Path::new(c).is_dir());
+                let chat = t.chat.as_ref().filter(|c| c.agent == "claude");
+                let cwd = chat.and_then(|c| c.cwd.clone()).or_else(|| t.cwd.clone()).filter(|c| std::path::Path::new(c).is_dir());
                 let surface = if t.kind == "browser" {
                     let url = t.url.clone().unwrap_or_else(|| "about:blank".into());
                     self.server.call("new-browser-tab", json!({"url": url, "pane": new_pane}))?.get("surface").and_then(Value::as_u64)
                 } else {
                     let file = t.terminal.as_ref().map(|o| dir.join(format!("{o}.ansi"))).filter(|f| f.is_file());
-                    let mut params = match file {
-                        Some(f) => json!({"pane": new_pane, "argv": [
-                            "/bin/sh", "-c",
-                            "cat \"$0\"; printf '\\033[2m\\342\\224\\200\\342\\224\\200 restored after restart \\342\\224\\200\\342\\224\\200\\033[0m\\r\\n'; exec \"${SHELL:-/bin/bash}\"",
-                            f.to_string_lossy()
-                        ]}),
-                        None => json!({"pane": new_pane, "argv": [std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())]}),
+                    let mut params = if file.is_none() && chat.is_none() {
+                        json!({"pane": new_pane, "argv": [std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())]})
+                    } else {
+                        let history = file.map_or("/dev/null".into(), |f| f.to_string_lossy().into_owned());
+                        let session = chat.map_or("", |c| c.session.as_str());
+                        json!({"pane": new_pane, "argv": ["/bin/bash", "-c", RESTORED_TAB, history, session]})
                     };
                     if let Some(c) = cwd {
                         params["cwd"] = json!(c);
                     }
-                    self.server.call("run", params)?.get("surface").and_then(Value::as_u64)
+                    let surface = self.server.call("run", params)?.get("surface").and_then(Value::as_u64);
+                    if let (Some(surface), Some(chat)) = (surface, chat) {
+                        self.pending_chats.borrow_mut().insert(surface, chat.clone());
+                    }
+                    surface
                 };
                 if let (Some(surface), Some(name)) = (surface, &t.name) {
                     let _ = self.server.call("rename-surface", json!({"surface": surface, "name": name}));

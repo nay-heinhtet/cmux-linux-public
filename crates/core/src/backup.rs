@@ -167,7 +167,7 @@ mod tests {
 
     fn snap_with(term: &str) -> Snapshot {
         let mut p = WindowProjection::default();
-        let tab = SavedTab { kind: "terminal".into(), cwd: None, url: None, name: None, terminal: Some(term.into()) };
+        let tab = SavedTab { kind: "terminal".into(), cwd: None, url: None, name: None, terminal: Some(term.into()), chat: None };
         let pane = SavedPane { id: 1, tabs: vec![tab], active: 0 };
         let layout = crate::model::Layout::Leaf { pane: 1 };
         p.layouts.insert("ws1".into(), SavedLayout { layout, panes: vec![pane], zoomed: None });
