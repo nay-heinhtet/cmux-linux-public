@@ -2,6 +2,7 @@
 //! rebuild workspaces whose processes are gone (see `core::restore`).
 
 use crate::app::App;
+use crate::window::Win;
 use cmux_linux_core::model::{Layout, SplitDir};
 use cmux_linux_core::{backup, windows};
 use cmux_linux_core::restore::{self, Chat, SavedLayout, SavedTab, Step};
@@ -127,7 +128,7 @@ impl App {
         for w in self.windows.borrow().iter() {
             self.save_projection(w);
         }
-        self.maybe_backup(&dir);
+        self.maybe_backup(&dir, false);
     }
 
     /// The chat of each terminal: what the saved layouts remember, then the
@@ -158,10 +159,64 @@ impl App {
         chats
     }
 
-    /// Every 5 minutes, copies layouts and scrollback to a disk backup.
-    fn maybe_backup(&self, scrollback: &std::path::Path) {
+    /// "Use Newest Backup": after going back to an older version, the layouts
+    /// from the newest backup made before this start replace the current ones.
+    pub fn request_newest_backup(self: &Rc<Self>, win: &Win) {
+        let root = backup::root(&self.server.session);
+        let Some((dir, snap)) = backup::latest_before(&root, Some(&self.started)) else {
+            return self.ask(win, "Use Newest Backup", "There is no backup from before cmux started. Nothing was changed.", &[("ok", "OK", false)], |_| {});
+        };
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let body = format!(
+            "Replace your workspace layouts with the backup from {name} (UTC)? The current state is backed up first. Workspaces with a running program are left alone."
+        );
+        let this = self.clone();
+        self.ask(win, "Use Newest Backup", &body, &[("cancel", "Cancel", false), ("use", "Use Backup", true)], move |r| {
+            if r == "use" {
+                this.use_backup(&dir, &snap);
+            }
+        });
+    }
+
+    fn use_backup(self: &Rc<Self>, dir: &std::path::Path, snap: &backup::Snapshot) {
+        self.capture_restore_state();
+        let scrollback = scrollback_dir(&self.server.session);
+        self.maybe_backup(&scrollback, true);
+        backup::restore_scrollback(dir, &scrollback);
+        let tree = self.tree.borrow().clone();
+        let (mut used, mut busy) = (0, 0);
+        for Store { subject, keys, layouts } in self.layout_stores() {
+            let Some(saved) = backup::layouts_for(snap, &subject) else { continue };
+            for key in keys {
+                let (Some(want), Some(ws)) = (saved.layouts.get(&key), tree.workspace(&key)) else { continue };
+                if layouts.borrow().get(&key).is_some_and(|l| l.outline() == want.outline()) {
+                    continue;
+                }
+                if ws.all_tabs().any(|(_, t)| !t.is_browser() && self.busy_program(t.surface).is_some()) {
+                    busy += 1;
+                    continue;
+                }
+                let idle: Vec<String> = ws.all_tabs().filter_map(|(_, t)| t.terminal_id.clone()).collect();
+                layouts.borrow_mut().insert(key.clone(), want.clone());
+                if let Err(e) = self.rebuild(&key, want) {
+                    eprintln!("cmux-linux: rebuilding workspace {key}: {e}");
+                    continue;
+                }
+                for id in idle {
+                    let _ = self.server.call("close-terminal", json!({"terminal_id": id}));
+                }
+                used += 1;
+            }
+        }
+        self.refresh_now();
+        eprintln!("cmux-linux: used backup {}: {used} workspaces replaced, {busy} busy and left alone", dir.display());
+    }
+
+    /// Every 5 minutes (or now, with `now`), copies layouts and scrollback to
+    /// a disk backup.
+    fn maybe_backup(&self, scrollback: &std::path::Path, now: bool) {
         thread_local!(static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
-        if LAST.get().is_some_and(|t| t.elapsed() < BACKUP_EVERY) {
+        if !now && LAST.get().is_some_and(|t| t.elapsed() < BACKUP_EVERY) {
             return;
         }
         let snap: backup::Snapshot = self

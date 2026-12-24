@@ -110,6 +110,14 @@ impl App {
                 entry: Entry::Custom(c),
             });
         }
+        items.push(Item {
+            title: "Use Newest Backup".into(),
+            subtitle: "Replace layouts with the backup from before this start".into(),
+            kind: String::new(),
+            keys: String::new(),
+            search: "use newest backup restore layout".into(),
+            entry: Entry::Action("useNewestBackup".into()),
+        });
         for (action, label, ctx, accel) in crate::shortcuts::bindings(self) {
             if !matches!(ctx, "global" | "canvas") || !self.implemented(action) || matches!(action, "commandPalette" | "goToWorkspace") {
                 continue;

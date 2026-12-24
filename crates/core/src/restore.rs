@@ -99,6 +99,29 @@ impl SavedLayout {
         }
     }
 
+    /// What a person would see: the splits and, per pane, each tab's kind,
+    /// folder, address and name. Server ids are left out, so the same layout
+    /// rebuilt with new ids compares equal.
+    pub fn outline(&self) -> String {
+        fn walk(s: &SavedLayout, l: &Layout, out: &mut String) {
+            match l {
+                Layout::Split { a, b, dir, .. } => {
+                    out.push_str(&format!("({dir:?} "));
+                    walk(s, a, out);
+                    walk(s, b, out);
+                    out.push(')');
+                }
+                Layout::Leaf { pane } | Layout::Stack { expanded: pane, .. } => {
+                    let tabs = s.panes.iter().filter(|p| p.id == *pane).flat_map(|p| &p.tabs);
+                    out.push_str(&format!("{:?}", tabs.map(|t| (&t.kind, &t.cwd, &t.url, &t.name)).collect::<Vec<_>>()));
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(self, &self.layout, &mut out);
+        out
+    }
+
     fn first_cwd(&self, pane: u64) -> Option<String> {
         self.panes.iter().find(|p| p.id == pane)?.tabs.iter().find_map(|t| t.cwd.clone())
     }
@@ -237,5 +260,19 @@ mod tests {
         let t: SavedTab = serde_json::from_str(r#"{"kind":"pty","cwd":"/a","terminal":"term_a"}"#).unwrap();
         assert_eq!(t.chat, None);
         assert!(!serde_json::to_string(&t).unwrap().contains("chat"), "no link, no new key");
+    }
+
+    #[test]
+    fn outline_ignores_ids_but_not_content() {
+        let a = one_tab("term_a", "/proj");
+        let mut b = one_tab("term_b", "/proj");
+        b.layout = Layout::Leaf { pane: 7 };
+        b.panes[0].id = 7;
+        assert_eq!(a.outline(), b.outline());
+        assert_ne!(a.outline(), one_tab("term_a", "/other").outline());
+        let mut two = a.clone();
+        let extra = two.panes[0].tabs[0].clone();
+        two.panes[0].tabs.push(extra);
+        assert_ne!(a.outline(), two.outline());
     }
 }

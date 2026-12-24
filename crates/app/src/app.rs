@@ -26,6 +26,8 @@ pub struct App {
     pub origin: String,
     pub meta: RefCell<crate::meta::MetaUpdate>,
     pub meta_targets: crate::meta::Targets,
+    /// When this run began, as a backup name.
+    pub started: String,
     /// Chats offered in rebuilt terminals, by surface, until they are resumed.
     pub pending_chats: RefCell<HashMap<u64, cmux_linux_core::restore::Chat>>,
     /// The open question dialog and its handler, so tests can answer it.
@@ -92,6 +94,7 @@ impl App {
             meta: RefCell::new(Default::default()),
             meta_targets: Default::default(),
             pending_chats: Default::default(),
+            started: cmux_linux_core::backup::stamp(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)),
             pending_dialog: RefCell::new(None),
             seen_blocked: RefCell::new(Default::default()),
             dismissed_notes: RefCell::new(Default::default()),

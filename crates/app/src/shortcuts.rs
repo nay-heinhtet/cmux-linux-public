@@ -138,6 +138,7 @@ impl App {
         match action {
             "showShortcuts" => self.show_shortcuts(win),
             "reloadConfiguration" => self.reload_config(),
+            "useNewestBackup" => self.request_newest_backup(win),
             "newWindow" => self.new_window(),
             // An open dialog (the diff viewer) keeps Ctrl+N for itself.
             "newBlankWindow" if win.window.visible_dialog().is_some() => return false,

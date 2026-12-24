@@ -173,12 +173,19 @@ impl App {
         });
     }
 
+    /// The program running in a terminal, when it is something other than the
+    /// shell.
+    pub fn busy_program(&self, surface: u64) -> Option<String> {
+        let v = self.server.call("process-info", json!({"surface": surface})).ok()?;
+        let path = v.get("foreground_executable").and_then(Value::as_str)?;
+        let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
+        (!IDLE.contains(&name.as_str())).then_some(name)
+    }
+
     /// Mac close-tab confirmation: asks when something other than the shell
     /// runs in the tab.
     pub fn request_close_tab(self: &Rc<Self>, win: &Rc<Win>, surface: u64) {
-        let fg = self.server.call("process-info", json!({"surface": surface})).ok().and_then(|v| v.get("foreground_executable").and_then(Value::as_str).map(str::to_string));
-        let busy = fg.as_ref().and_then(|p| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned())).filter(|n| !IDLE.contains(&n.as_str()));
-        match busy {
+        match self.busy_program(surface) {
             Some(prog) if self.cfg().bool("app.warnBeforeClosingTab") => {
                 let this = self.clone();
                 self.ask(win, &tr("Close Tab?"), &format!("{} {prog}.", tr("This tab is still running")), &[("cancel", &tr("Cancel"), false), ("close", &tr("Close"), true)], move |r| {

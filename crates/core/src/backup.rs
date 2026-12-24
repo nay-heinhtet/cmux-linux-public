@@ -133,7 +133,12 @@ fn prune(root: &Path) {
 
 /// The newest readable snapshot that holds at least one layout.
 pub fn latest(root: &Path) -> Option<(PathBuf, Snapshot)> {
-    list(root).into_iter().find_map(|n| {
+    latest_before(root, None)
+}
+
+/// The same, among snapshots named before `stamp`.
+pub fn latest_before(root: &Path, stamp: Option<&str>) -> Option<(PathBuf, Snapshot)> {
+    list(root).into_iter().filter(|n| stamp.is_none_or(|s| n.as_str() < s)).find_map(|n| {
         let dir = root.join(&n);
         let snap: Snapshot = serde_json::from_slice(&fs::read(dir.join("windows.json")).ok()?).ok()?;
         snap.values().any(|p| !p.layouts.is_empty()).then_some((dir, snap))
@@ -210,6 +215,23 @@ mod tests {
         let out = base.join("out");
         restore_scrollback(&dir, &out);
         assert_eq!(fs::read(out.join("t1.ansi")).unwrap(), b"hello");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn latest_before_skips_newer_unreadable_and_empty() {
+        let base = std::env::temp_dir().join(format!("cmux-backup-before-{}", std::process::id()));
+        let scrollback = base.join("sb");
+        fs::create_dir_all(&scrollback).unwrap();
+        let root = base.join("root");
+        write(&root, "20261201-000000", &snap_with("old"), &scrollback).unwrap();
+        write(&root, "20261202-000000", &Snapshot::new(), &scrollback).unwrap();
+        write(&root, "20261203-000000", &snap_with("new"), &scrollback).unwrap();
+        fs::create_dir_all(root.join("20261201-120000")).unwrap();
+        let found = |before| latest_before(&root, before).map(|(d, _)| d.file_name().unwrap().to_string_lossy().into_owned());
+        assert_eq!(found(Some("20261202-120000")).as_deref(), Some("20261201-000000"));
+        assert_eq!(found(None).as_deref(), Some("20261203-000000"));
+        assert_eq!(found(Some("20261101-000000")), None);
         let _ = fs::remove_dir_all(&base);
     }
 }
