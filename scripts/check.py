@@ -330,11 +330,10 @@ def previous_package(box):
 
 def quit_asks(box):
     same_layout(box, "before the quit check", 60)
-    chat = box.surface_showing("Press Enter to resume") or box.surface_showing("Resumed session")
-    expect(chat, "no chat pane to make busy")
-    if "Press Enter to resume" in box.screen(chat):
+    chat = wait_for("no chat pane to make busy", lambda: box.surface_showing("lighthouse"), 20)
+    if "Press Enter to resume" in box.screen(chat) and "Resumed session" not in box.screen(chat):
         box.call("send", surface=chat, text="\r")
-    wait_for("the chat did not resume", lambda: "Resumed session" in box.screen(chat), 20)
+        wait_for("the chat did not resume", lambda: "Resumed session" in box.screen(chat), 20)
     box.call("send", surface=chat, text="busy\n")
     time.sleep(8)  # let the app see the agent working
     expect(box.action("quit"), "the app did not take the Quit action")
@@ -354,7 +353,7 @@ def processes_after_quit(box):
 
 
 def menu_actions(box):
-    names = sorted(set(re.findall(r'^\s*\("(\w+)",', (REPO / "crates/core/src/shortcuts_table.rs").read_text(), re.M)))
+    names = sorted(set(re.findall(r'action: "(\w+)"', (REPO / "crates/core/src/shortcuts_table.rs").read_text())))
     expect(names, "found no menu actions to try")
     if not box.alive():
         box.start()

@@ -260,6 +260,8 @@ impl App {
             }
             "settings-window" => self.show_settings(&win),
             "request-quit" => self.request_quit(),
+            // The checks ask this to learn that the app is up.
+            "ready" => {}
             _ => eprintln!("cmux-linux: unknown test action {name}"),
         }
     }

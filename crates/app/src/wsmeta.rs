@@ -436,7 +436,9 @@ impl App {
         let mut ex = self.extra_actions.borrow_mut();
         let on_sel = |name: &'static str| -> Rc<dyn Fn(&Rc<App>, &Rc<Win>, u32)> {
             Rc::new(move |app, win, _| {
-                if let Some(k) = win.selected.borrow().clone() {
+                // Let go of the selection first: the action redraws, which writes it.
+                let selected = win.selected.borrow().clone();
+                if let Some(k) = selected {
                     app.wsmeta_action(win, &k, name);
                 }
             })
