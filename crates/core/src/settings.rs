@@ -32,7 +32,7 @@ const fn spec(key: &'static str, page: &'static str, title: &'static str, subtit
 pub const SPECS: &[Spec] = &[
     spec("app.appearance", "General", "Appearance", "Light, dark, or follow the system", Kind::Choice("system", &["system", "light", "dark"])),
     spec("app.language", "General", "Language", "Interface language (restart to apply everywhere)", Kind::Choice("system", &["system", "en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"])),
-    spec("app.confirmQuit", "General", "Confirm before quitting", "always, only while an agent is working, or never", Kind::Choice("never", &["always", "dirty-only", "never"])),
+    spec("app.confirmQuit", "General", "Confirm before quitting", "always, only while an agent is working, or never", Kind::Choice("dirty-only", &["always", "dirty-only", "never"])),
     spec("app.quitStopsServer", "General", "Quitting stops terminals", "Quit ends every terminal and agent and stops the cmux server. Off: they keep running for the phone and for reopening", Kind::Bool(true)),
     spec("app.warnBeforeClosingWorkspace", "General", "Confirm closing a workspace", "", Kind::Bool(true)),
     spec("app.windowTitleTemplate", "General", "Window title template", "{activeWorkspace} {activeDirectory} {windowToken} {windowId} {defaultTitle} {appName}", Kind::Text("")),
@@ -254,6 +254,12 @@ mod tests {
         assert!(!s.bool("sidebar.showPorts"));
         assert!(s.bool("sidebar.showPullRequests"));
         assert_eq!(s.int("terminal.agentHibernation.idleSeconds"), 5);
+    }
+
+    #[test]
+    fn quit_asks_when_busy_unless_told_otherwise() {
+        assert_eq!(Settings::parse("").str("app.confirmQuit"), "dirty-only");
+        assert_eq!(Settings::parse("[app]\nconfirmQuit = \"never\"\n").str("app.confirmQuit"), "never");
     }
 
     #[test]
