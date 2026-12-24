@@ -2,7 +2,7 @@
 # Built from this source tree; run `makepkg -si` in packaging/arch.
 pkgname=cmux-linux
 pkgver=0.65.2
-pkgrel=7
+pkgrel=8
 pkgdesc="cmux for Linux: vertical-tab workspaces of terminals, a browser and coding agents"
 arch=('x86_64')
 url="https://github.com/manaflow-ai/cmux"

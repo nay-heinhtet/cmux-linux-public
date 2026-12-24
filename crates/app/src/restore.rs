@@ -30,8 +30,10 @@ if [ -n "$1" ]; then
     printf '\n'
   fi
 fi
-exec "${SHELL:-/bin/bash}"
 "#;
+
+/// The end of a tab's startup script: see the file.
+pub const INTEGRATED_SHELL: &str = include_str!("integrated_shell.sh");
 const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Saved layouts and the workspaces they cover: one for the synced set (even
@@ -364,13 +366,10 @@ impl App {
                     self.server.call("new-browser-tab", json!({"url": url, "pane": new_pane}))?.get("surface").and_then(Value::as_u64)
                 } else {
                     let file = t.terminal.as_ref().map(|o| dir.join(format!("{o}.ansi"))).filter(|f| f.is_file());
-                    let mut params = if file.is_none() && chat.is_none() {
-                        json!({"pane": new_pane, "argv": [std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())]})
-                    } else {
-                        let history = file.map_or("/dev/null".into(), |f| f.to_string_lossy().into_owned());
-                        let session = chat.map_or("", |c| c.session.as_str());
-                        json!({"pane": new_pane, "argv": ["/bin/bash", "-c", RESTORED_TAB, history, session]})
-                    };
+                    let history = file.map_or("/dev/null".into(), |f| f.to_string_lossy().into_owned());
+                    let session = chat.map_or("", |c| c.session.as_str());
+                    let script = format!("{RESTORED_TAB}{INTEGRATED_SHELL}");
+                    let mut params = json!({"pane": new_pane, "argv": ["/bin/bash", "-c", script, history, session]});
                     if let Some(c) = cwd {
                         params["cwd"] = json!(c);
                     }

@@ -213,7 +213,8 @@ impl App {
         let info = self.server.call("process-info", json!({"surface": surface})).unwrap_or(Value::Null);
         let cwd = info.get("foreground_cwd").or(info.get("cwd")).and_then(Value::as_str).unwrap_or("").to_string();
         let program = std::env::var("CMUX_CUSTOM_CLAUDE_PATH").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "claude".into());
-        let argv = json!(["/bin/sh", "-c", "\"$0\" --resume \"$1\" --fork-session; exec \"${SHELL:-/bin/sh}\"", program, sid]);
+        let script = format!("\"$0\" --resume \"$1\" --fork-session\n{}", crate::restore::INTEGRATED_SHELL);
+        let argv = json!(["/bin/sh", "-c", script, program, sid]);
         let mut req = json!({"pane": pane.id, "argv": argv});
         if !cwd.is_empty() {
             req["cwd"] = json!(cwd);
