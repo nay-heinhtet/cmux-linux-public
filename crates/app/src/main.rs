@@ -32,6 +32,7 @@ mod shortcuts;
 mod ssh;
 mod sidebar;
 mod terminal;
+mod test_action;
 mod window;
 
 use adw::prelude::*;
