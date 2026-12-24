@@ -1,0 +1,4 @@
+#!/bin/sh
+# A server that takes 25 s to start, as on a cold boot.
+[ "$1 $2" = "server start" ] && sleep 25
+exec "$CHECK_REAL_SERVER" "$@"

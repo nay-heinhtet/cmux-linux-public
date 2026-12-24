@@ -1,0 +1,3 @@
+#!/bin/sh
+# Menu actions must not open the user's own programs.
+exit 0

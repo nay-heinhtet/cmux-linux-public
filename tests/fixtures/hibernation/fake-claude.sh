@@ -10,10 +10,17 @@ hook() {
   printf '{"session_id":"%s","hook_event_name":"%s","cwd":"%s","transcript_path":"%s"%s}' \
     "$sid" "$1" "$PWD" "$store/$sid.log" "$2" | "$CMUX_TUI_HOOK" claude "$1" >/dev/null 2>&1
 }
-if [ "$1" = --resume ] && [ -n "$2" ]; then
-  sid=$2
+# The server's claude wrapper puts its own flags first, so look everywhere.
+resume= fork= prev=
+for a in "$@"; do
+  [ "$prev" = --resume ] && resume=$a
+  [ "$a" = --fork-session ] && fork=1
+  prev=$a
+done
+if [ -n "$resume" ]; then
+  sid=$resume
   [ -f "$store/$sid.log" ] || { echo "No conversation found with session ID: $sid"; exit 1; }
-  if [ "$3" = --fork-session ]; then
+  if [ -n "$fork" ]; then
     # Claude Code's fork: a new session that starts from the old transcript.
     old=$sid; sid=$(cat /proc/sys/kernel/random/uuid)
     cp "$store/$old.log" "$store/$sid.log"
@@ -34,6 +41,8 @@ else
 fi
 while IFS= read -r line; do
   hook UserPromptSubmit ''
+  # "busy" starts a turn that never ends, for checks that need a working agent.
+  [ "$line" = busy ] && continue
   printf '> %s\n● (stand-in) ok\n' "$line" | tee -a "$store/$sid.log"
   hook Stop ',"stop_hook_active":false'
 done
