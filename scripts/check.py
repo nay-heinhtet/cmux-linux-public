@@ -48,12 +48,24 @@ def wait_for(what, probe, timeout=30.0):
 
 # ---- the sandbox ----
 
+def ancestors():
+    """This script and whatever started it, which cleanup must leave alone."""
+    out, pid = set(), os.getpid()
+    while pid > 1:
+        out.add(pid)
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except OSError:
+            break
+    return out
+
+
 def sandbox_processes(root, keep=()):
     """Processes started inside the sandbox, found by their environment."""
     want = f"XDG_RUNTIME_DIR={root}/run".encode()
-    out = {}
+    out, ours = {}, ancestors()
     for d in Path("/proc").iterdir():
-        if not d.name.isdigit() or int(d.name) == os.getpid():
+        if not d.name.isdigit() or int(d.name) in ours:
             continue
         try:
             if want not in (d / "environ").read_bytes().split(b"\0"):
@@ -331,9 +343,11 @@ def previous_package(box):
 def quit_asks(box):
     same_layout(box, "before the quit check", 60)
     chat = wait_for("no chat pane to make busy", lambda: box.surface_showing("lighthouse"), 20)
-    if "Press Enter to resume" in box.screen(chat) and "Resumed session" not in box.screen(chat):
+    # Restored history can hold old output; only the last lines say what waits now.
+    if box.screen(chat).replace("\n", "").rstrip().endswith("for a shell."):
+        before = box.screen(chat).count("Resumed session")
         box.call("send", surface=chat, text="\r")
-        wait_for("the chat did not resume", lambda: "Resumed session" in box.screen(chat), 20)
+        wait_for("the chat did not resume", lambda: box.screen(chat).count("Resumed session") > before, 20)
     box.call("send", surface=chat, text="busy\n")
     time.sleep(8)  # let the app see the agent working
     expect(box.action("quit"), "the app did not take the Quit action")
