@@ -116,7 +116,12 @@ impl Ctx {
     }
 
     fn tree(&mut self) -> R<Value> {
-        self.call("list-workspaces", Value::Null)
+        let mut tree = self.call("list-workspaces", Value::Null)?;
+        // The app's Dock shells live in a workspace of their own, hidden here too.
+        if let Some(list) = tree["workspaces"].as_array_mut() {
+            list.retain(|w| w["name"] != cmux_linux_core::model::DOCK_WORKSPACE);
+        }
+        Ok(tree)
     }
 
     /// Asks the running GUI to do something (GApplication action over D-Bus).

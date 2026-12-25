@@ -14,7 +14,15 @@ pub struct Tree {
     pub registry_id: Option<String>,
     pub workspace_revision: Option<u64>,
     pub workspaces: Vec<Workspace>,
+    /// The hidden Dock workspace (there is normally one) and where the server
+    /// lists it. It is never in `workspaces`, so nothing shows it.
+    #[serde(skip)]
+    pub dock: Vec<(usize, Workspace)>,
 }
+
+/// Name of the server workspace that holds every window's Dock shell. A name,
+/// not a key, because the server never accepts a used key again.
+pub const DOCK_WORKSPACE: &str = "cmux-linux:dock";
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -112,7 +120,29 @@ impl Tab {
 
 impl Tree {
     pub fn from_value(v: &Value) -> Result<Self, serde_json::Error> {
-        Tree::deserialize(v)
+        let mut tree = Tree::deserialize(v)?;
+        let mut at = 0;
+        let mut dock = Vec::new();
+        tree.workspaces.retain(|w| {
+            let hidden = w.name.as_deref() == Some(DOCK_WORKSPACE);
+            if hidden {
+                dock.push((at, w.clone()));
+            }
+            at += 1;
+            !hidden
+        });
+        tree.dock = dock;
+        Ok(tree)
+    }
+
+    /// The server's index for the place at `index` of `workspaces`.
+    pub fn server_index(&self, index: usize) -> usize {
+        self.dock.iter().fold(index, |i, (at, _)| if *at <= i { i + 1 } else { i })
+    }
+
+    /// Every tab of the Dock shells.
+    pub fn dock_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.dock.iter().flat_map(|(_, w)| w.all_tabs().map(|(_, t)| t))
     }
 
     pub fn workspace(&self, key: &str) -> Option<&Workspace> {
@@ -447,5 +477,18 @@ mod layout_tests {
         assert_eq!(e[1], (2, 0.5));
         assert!((e[0].1 - 1.0 / 3.0).abs() < 1e-9);
         assert_eq!(grid().equalized(), vec![(10, 0.5), (11, 0.5), (12, 0.5)]);
+    }
+
+    #[test]
+    fn the_dock_workspace_is_hidden_but_keeps_its_place() {
+        let tree = Tree::from_value(&serde_json::json!({"workspaces": [
+            {"key": "a"},
+            {"key": "d", "name": DOCK_WORKSPACE, "screens": [{"panes": [{"tabs": [{"surface": 7, "name": "dock:w1"}]}]}]},
+            {"key": "b"},
+        ]}))
+        .unwrap();
+        assert_eq!(tree.workspaces.iter().map(|w| w.key.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(tree.dock_tabs().map(|t| t.surface).collect::<Vec<_>>(), [7]);
+        assert_eq!((tree.server_index(0), tree.server_index(1)), (0, 2));
     }
 }

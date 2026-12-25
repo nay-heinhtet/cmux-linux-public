@@ -2,6 +2,7 @@
 //! Files, Find in folder, Sessions, Feed, Inbox, Dock (a docked shell and
 //! the server's sidebar plugin view) and Machines.
 
+use crate::terminal::TermView;
 use crate::app::App;
 use crate::i18n::tr;
 use crate::window::Win;
@@ -26,6 +27,9 @@ pub struct Panel {
     pub feed: gtk::ListBox,
     pub inbox: gtk::ListBox,
     pub dock: gtk::Box,
+    /// The view of the window's Dock shell, in its own slot of `dock`.
+    dock_slot: gtk::Box,
+    dock_view: RefCell<Option<Rc<TermView>>>,
 }
 
 thread_local! {
@@ -118,7 +122,7 @@ impl App {
         stack.add_titled_with_icon(&machines, Some("machines"), &tr("Machines"), "network-server-symbolic");
         win.right.set_sidebar(Some(&root));
 
-        let p = Rc::new(Panel { stack, files, path, cwd: RefCell::new(PathBuf::new()), find_entry, find_list, sessions, feed, inbox, dock });
+        let p = Rc::new(Panel { stack, files, path, cwd: RefCell::new(PathBuf::new()), find_entry, find_list, sessions, feed, inbox, dock, dock_slot: gtk::Box::new(gtk::Orientation::Vertical, 0), dock_view: RefCell::new(None) });
         self.wire_panel(win, &p);
         PANELS.with(|m| m.borrow_mut().insert(win.id.clone(), p.clone()));
         p
@@ -210,13 +214,13 @@ impl App {
         }
     }
 
-    fn fill_page(self: &Rc<Self>, _win: &Rc<Win>, p: &Rc<Panel>) {
+    fn fill_page(self: &Rc<Self>, win: &Rc<Win>, p: &Rc<Panel>) {
         match p.stack.visible_child_name().as_deref() {
             Some("files") | Some("find") => self.fill_files(p),
             Some("sessions") => self.fill_sessions(p),
             Some("feed") => self.fill_feed(p, false),
             Some("inbox") => self.fill_feed(p, true),
-            Some("dock") => self.fill_dock(p),
+            Some("dock") => self.fill_dock(&win.id, p),
             _ => {}
         }
     }
@@ -331,17 +335,10 @@ impl App {
 
     /// Dock: a shell docked beside the workspace, and the server's sidebar
     /// plugin view (`cmux-tui sidebar view attach`).
-    fn fill_dock(&self, p: &Panel) {
+    fn fill_dock(self: &Rc<Self>, win_id: &str, p: &Panel) {
         if p.dock.first_child().is_some() {
-            return;
+            return self.fill_dock_shell(win_id, p);
         }
-        let mk = |argv: Vec<String>, cwd: Option<String>| {
-            let v = vte4::Terminal::new();
-            v.set_vexpand(true);
-            let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-            v.spawn_async(vte4::PtyFlags::DEFAULT, cwd.as_deref(), &args, &[], glib::SpawnFlags::SEARCH_PATH, || {}, -1, None::<&gio::Cancellable>, |_| {});
-            v
-        };
         let plugin_label = gtk::Label::new(Some(&tr("Sidebar plugin")));
         plugin_label.add_css_class("caption-heading");
         plugin_label.set_xalign(0.0);
@@ -353,9 +350,57 @@ impl App {
         shell_label.set_xalign(0.0);
         shell_label.set_margin_start(6);
         p.dock.append(&shell_label);
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        p.dock_slot.set_vexpand(true);
+        p.dock.append(&p.dock_slot);
+        self.fill_dock_shell(win_id, p);
+    }
+
+    fn fill_dock_shell(self: &Rc<Self>, win_id: &str, p: &Panel) {
         let cwd = p.cwd.borrow().to_str().map(str::to_string).filter(|s| !s.is_empty());
-        p.dock.append(&mk(vec![shell], cwd));
+        let Some(tab) = self.ensure_dock_shell(win_id, cwd) else { return };
+        let Some(id) = tab.terminal_resource_id.clone() else { return };
+        if p.dock_view.borrow().as_ref().is_some_and(|v| v.terminal_resource_id == id) {
+            return;
+        }
+        if let Some(old) = p.dock_view.take() {
+            old.retire();
+            p.dock_slot.remove(&old.root);
+        }
+        let view = TermView::new(&self.server.session, &id, tab.surface);
+        self.apply_look(&view);
+        view.root.set_vexpand(true);
+        p.dock_slot.append(&view.root);
+        *p.dock_view.borrow_mut() = Some(view);
+    }
+
+    /// Drops the window's view of its Dock shell.
+    pub fn forget_dock_view(&self, win_id: &str) {
+        let Some(p) = PANELS.with(|m| m.borrow().get(win_id).cloned()) else { return };
+        if let Some(old) = p.dock_view.take() {
+            old.retire();
+            p.dock_slot.remove(&old.root);
+        }
+    }
+
+    /// A Dock shell that ended (`exit`) is replaced while its page is shown.
+    pub fn sync_docks(self: &Rc<Self>) {
+        for win in self.windows.borrow().clone() {
+            let Some(p) = PANELS.with(|m| m.borrow().get(&win.id).cloned()) else { continue };
+            let held = p.dock_view.borrow().as_ref().map(|v| v.terminal_resource_id.clone());
+            let Some(held) = held else { continue };
+            if self.dock_tab(&win.id).and_then(|t| t.terminal_resource_id).as_deref() == Some(held.as_str()) {
+                continue;
+            }
+            self.forget_dock_view(&win.id);
+            if win.right.shows_sidebar() && p.stack.visible_child_name().as_deref() == Some("dock") {
+                self.fill_dock_shell(&win.id, &p);
+            }
+        }
+    }
+
+    /// Every Dock view, for settings that restyle terminals.
+    pub fn dock_views(&self) -> Vec<Rc<TermView>> {
+        PANELS.with(|m| m.borrow().values().filter_map(|p| p.dock_view.borrow().clone()).collect())
     }
 
     /// Shows (or hides when already on that page) the right sidebar page.

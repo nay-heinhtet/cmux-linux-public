@@ -21,6 +21,7 @@ APP_ID = f"com.cmuxterm.CmuxLinux.s_{SESSION}"
 # Never run from the menu sweep: they end the app or reach outside the sandbox.
 SKIP_ACTIONS = re.compile(r"quit|close|sleep|lock|update|logout|restart", re.I)
 MARK = "check-history-7351"
+DOCK = "cmux-linux:dock"
 
 
 class Fail(Exception):
@@ -171,7 +172,15 @@ class Box:
         return int(m.group(1)) if m else None
 
     def workspaces(self):
-        return self.call("list-workspaces")["workspaces"]
+        return [w for w in self.call("list-workspaces")["workspaces"] if w.get("name") != DOCK]
+
+    def docks(self):
+        """The live Dock shells."""
+        return [t for w in self.call("list-workspaces")["workspaces"] if w.get("name") == DOCK
+                for s in w["screens"] for p in s["panes"] for t in p["tabs"] if not t.get("dead")]
+
+    def running(self, command):
+        return sorted(p for p, c in sandbox_processes(self.root).items() if c == command)
 
     def tabs(self):
         return [t for w in self.workspaces() for s in w["screens"] for p in s["panes"] for t in p["tabs"]]
@@ -340,14 +349,56 @@ def previous_package(box):
     box.start()
 
 
+def open_dock(box, window=0, count=1):
+    box.test_action(f"@{window} action switchRightSidebarToDock")
+    return wait_for("no Dock shell appeared", lambda: len(box.docks()) == count and box.docks(), 20)
+
+
+def dock_survives(box):
+    surface = open_dock(box)[0]["surface"]
+    time.sleep(2)
+    box.call("send", surface=surface, text="sleep 7352\n")
+    before = wait_for("the Dock program did not start", lambda: box.running("sleep 7352"))
+    box.kill_app()
+    box.start()
+    open_dock(box)
+    expect(box.running("sleep 7352") == before, "the Dock program did not survive killing the app")
+    expect(box.docks()[0]["surface"] == surface, "the app opened another Dock shell instead of its own")
+    box.reboot()
+    box.start()
+    open_dock(box)
+    expect(not box.running("sleep 7352"), "the Dock program is still there after a reboot")
+    same_layout(box, "with a Dock shell, after a reboot", 60)
+
+
+def window_close_asks(box):
+    box.test_action("action newWindow")
+    time.sleep(4)
+    first = {t["surface"] for t in open_dock(box)}
+    second = [t for t in open_dock(box, window=1, count=2) if t["surface"] not in first][0]["surface"]
+    time.sleep(2)
+    box.call("send", surface=second, text="sleep 7353\n")
+    wait_for("the second Dock program did not start", lambda: box.running("sleep 7353"))
+    box.test_action("@1 action closeWindow")
+    time.sleep(3)
+    expect(box.running("sleep 7353") and len(box.docks()) == 2, "closing a window ended its Dock program without asking")
+    box.test_action("dialog cancel")
+    time.sleep(1)
+    expect(box.running("sleep 7353"), "Cancel still ended the Dock program")
+    box.test_action("@1 action closeWindow")
+    time.sleep(2)
+    box.test_action("dialog close")
+    wait_for("Close did not end the Dock shell", lambda: not box.running("sleep 7353") and len(box.docks()) == 1, 20)
+
+
 def quit_asks(box):
     same_layout(box, "before the quit check", 60)
-    chat = wait_for("no chat pane to make busy", lambda: box.surface_showing("lighthouse"), 20)
-    # Restored history can hold old output; only the last lines say what waits now.
-    if box.screen(chat).replace("\n", "").rstrip().endswith("for a shell."):
-        before = box.screen(chat).count("Resumed session")
-        box.call("send", surface=chat, text="\r")
-        wait_for("the chat did not resume", lambda: box.screen(chat).count("Resumed session") > before, 20)
+    # A chat of its own: earlier checks may have left only old output behind.
+    pane = box.workspaces()[0]["screens"][0]["panes"][0]["id"]
+    chat = box.call("new-tab", pane=pane)["surface"]
+    time.sleep(2)
+    box.call("send", surface=chat, text="claude\n")
+    wait_for("the fake chat did not start", lambda: "lighthouse" in box.screen(chat), 30)
     box.call("send", surface=chat, text="busy\n")
     time.sleep(8)  # let the app see the agent working
     expect(box.action("quit"), "the app did not take the Quit action")
@@ -384,7 +435,8 @@ def menu_actions(box):
     expect(not crashed, f"the app crashed on: {', '.join(crashed)}")
 
 
-BLOCKING = [kill_app, kill_server, fake_reboot, late_server, wiped_state, previous_package, quit_asks]
+BLOCKING = [kill_app, kill_server, fake_reboot, late_server, wiped_state, previous_package, dock_survives,
+            window_close_asks, quit_asks]
 WARNING = [processes_after_quit, menu_actions]
 
 

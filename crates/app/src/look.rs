@@ -71,6 +71,9 @@ impl App {
                 self.apply_look(tv);
             }
         }
+        for tv in self.dock_views() {
+            self.apply_look(&tv);
+        }
         self.watch_look_files();
     }
 

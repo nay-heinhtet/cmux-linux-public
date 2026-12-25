@@ -33,6 +33,7 @@ mod ssh;
 mod sidebar;
 mod terminal;
 mod test_action;
+mod dock;
 mod window;
 
 use adw::prelude::*;

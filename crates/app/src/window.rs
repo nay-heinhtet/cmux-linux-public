@@ -224,6 +224,9 @@ impl Win {
             let id = win.id.clone();
             win.window.connect_close_request(move |_| {
                 if let Some(app) = app.upgrade() {
+                    if app.hold_window_close(&id) {
+                        return glib::Propagation::Stop;
+                    }
                     app.window_closing(&id);
                 }
                 glib::Propagation::Proceed
@@ -231,6 +234,10 @@ impl Win {
         }
         win.install_actions(app);
         win
+    }
+
+    pub fn close(win: &Rc<Win>) {
+        win.window.close();
     }
 
     fn install_actions(self: &Rc<Self>, app: &Rc<App>) {

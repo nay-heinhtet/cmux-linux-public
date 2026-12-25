@@ -352,6 +352,7 @@ impl App {
             w.update(self, &tree, keys);
         }
         self.ack_in_view();
+        self.sync_docks();
         self.wake_visible_hibernated();
         // Browsers whose tabs closed are shut down and unregistered.
         let live: std::collections::HashSet<String> = tree
@@ -606,6 +607,10 @@ impl App {
         });
     }
 
+    pub fn is_quitting(&self) -> bool {
+        self.quitting.get()
+    }
+
     pub fn window_closing(self: &Rc<Self>, id: &str) {
         let wins = self.windows.borrow().clone();
         if self.quitting.get() || wins.len() <= 1 {
@@ -663,6 +668,7 @@ impl App {
             // server, so end each one first (`close-terminal`), then stop it.
             let tree = self.tree.borrow().clone();
             let mut ids: Vec<String> = tree.workspaces.iter().flat_map(|w| w.all_tabs().filter_map(|(_, t)| t.terminal_id.clone())).collect();
+            ids.extend(tree.dock_tabs().filter_map(|t| t.terminal_id.clone()));
             ids.sort();
             ids.dedup();
             for id in ids {
@@ -883,7 +889,7 @@ impl App {
     }
 
     pub fn move_workspace_to(self: &Rc<Self>, key: &str, index: usize) {
-        if let Err(e) = self.server.call("move-workspace", json!({"key": key, "index": index, "origin": self.origin, "mutation_id": new_id()})) {
+        if let Err(e) = self.server.call("move-workspace", json!({"key": key, "index": self.tree.borrow().server_index(index), "origin": self.origin, "mutation_id": new_id()})) {
             self.error(&format!("Move failed: {e}"));
         }
         self.refresh_now();
